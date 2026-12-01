@@ -224,6 +224,8 @@ pub struct Settings {
     pub chinese_output: ChineseOutput,
     /// 繁體中文輸出是否轉換臺灣用語。
     pub use_taiwan_terms: bool,
+    /// macOS 在相鄰的漢字與英文字母或數字之間補一個半形空格。
+    pub space_between_chinese_and_alphanumerics: bool,
     /// 上屏前去除句读标点；默认关闭，候选池与 Jev 仍用原文
     pub strip_punctuation: bool,
     /// macOS 輸入前如何處理整筆辨識結果末尾的標點。
@@ -267,6 +269,7 @@ impl Default for Settings {
             history_limit: HISTORY_LIMIT_DEFAULT,
             chinese_output: ChineseOutput::default(),
             use_taiwan_terms: true,
+            space_between_chinese_and_alphanumerics: false,
             strip_punctuation: false,
             sentence_ending_punctuation: SentenceEndingPunctuation::default(),
             force_paste_without_target: false,
@@ -488,6 +491,18 @@ mod tests {
         assert_eq!(s.history_limit, 20);
         assert!(!s.strip_punctuation);
         assert!(!s.force_paste_without_target);
+    }
+
+    #[test]
+    fn chinese_alphanumeric_spacing_defaults_off_and_round_trips() {
+        let legacy = Settings::from_saved_json(br#"{"chineseOutput":"traditional"}"#).unwrap();
+        assert!(!legacy.space_between_chinese_and_alphanumerics);
+
+        let enabled = Settings { space_between_chinese_and_alphanumerics: true, ..legacy };
+        let saved = serde_json::to_value(enabled).unwrap();
+        assert_eq!(saved["spaceBetweenChineseAndAlphanumerics"], true);
+        let restored: Settings = serde_json::from_value(saved).unwrap();
+        assert!(restored.space_between_chinese_and_alphanumerics);
     }
 
     #[test]

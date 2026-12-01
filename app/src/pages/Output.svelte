@@ -51,6 +51,15 @@
       {/each}
     </div>
   </div>
+  {#if app.info?.platform === "mac"}
+    <div class="row">
+      <div class="lbl">
+        {t("数字英文前后加空格", "數字英文前後加空格")}
+        <small id="chinese-alphanumeric-spacing-description">{t("在中文和数字、英文间增加空格", "在中文和數字、英文間增加空格")}</small>
+      </div>
+      <button type="button" class="sw" class:on={s.spaceBetweenChineseAndAlphanumerics} role="switch" aria-checked={s.spaceBetweenChineseAndAlphanumerics} aria-label={t("数字英文前后加空格", "數字英文前後加空格")} aria-describedby="chinese-alphanumeric-spacing-description" onclick={() => save({ spaceBetweenChineseAndAlphanumerics: !s.spaceBetweenChineseAndAlphanumerics })}></button>
+    </div>
+  {/if}
   <div class="row">
     <div class="lbl">{t("去除标点", "移除標點符號")}<small>{t("上屏前删掉逗号、句号等标点；小数点、千分位、时间和网址中的符号保留", "輸入前移除逗號、句號等標點，保留小數點、千分位符號，以及時間和網址裡的符號。")}</small></div>
     <button class="sw" class:on={s.stripPunctuation} onclick={() => save({ stripPunctuation: !s.stripPunctuation })} aria-label={t("去除标点", "移除標點符號")}></button>

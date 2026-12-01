@@ -155,9 +155,60 @@ pub fn convert(script: ChineseOutput, use_taiwan_terms: bool, text: String) -> S
     }
 }
 
+/// Insert spaces only at direct boundaries between Han and Latin letters or digits.
+pub fn space_alphanumerics(text: String) -> String {
+    #[derive(Clone, Copy)]
+    enum Kind {
+        Han,
+        Alphanumeric,
+        Other,
+    }
+    use Kind::{Alphanumeric, Han, Other};
+
+    let mut previous = Other;
+    let mut copied = 0;
+    let mut result = String::new();
+    for (index, c) in text.char_indices() {
+        let current = match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | 'ａ'..='ｚ' | 'Ａ'..='Ｚ' | '０'..='９' => Alphanumeric,
+            '〇' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'
+            | '\u{20000}'..='\u{2a6df}' | '\u{2a700}'..='\u{2ee5f}' | '\u{2f800}'..='\u{2fa1f}'
+            | '\u{30000}'..='\u{323af}' => Han,
+            _ => Other,
+        };
+        if matches!((previous, current), (Han, Alphanumeric) | (Alphanumeric, Han)) {
+            result.push_str(&text[copied..index]);
+            result.push(' ');
+            copied = index;
+        }
+        previous = current;
+    }
+
+    if copied == 0 {
+        return text;
+    }
+    result.push_str(&text[copied..]);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inserts_missing_spaces_without_reformatting_existing_spaces() {
+        for (input, expected) in [
+            ("我在Mac上使用VoiceKey2.0，錄了3.5分鐘。", "我在 Mac 上使用 VoiceKey2.0，錄了 3.5 分鐘。"),
+            ("中文AI  測試2026年\n第二段  VoiceKey\t是", "中文 AI  測試 2026 年\n第二段  VoiceKey\t是"),
+            ("測試ＡＩ和２０２６年，𠮷A", "測試 ＡＩ 和 ２０２６ 年，𠮷 A"),
+            ("時間12:30到，網址https://example.com/v2", "時間 12:30 到，網址 https://example.com/v2"),
+            ("中文，AI！漢字\n123", "中文，AI！漢字\n123"),
+        ] {
+            let formatted = space_alphanumerics(input.into());
+            assert_eq!(formatted, expected);
+            assert_eq!(space_alphanumerics(formatted), expected);
+        }
+    }
 
     #[test]
     fn taiwan_output_uses_regional_phrases_and_context() {

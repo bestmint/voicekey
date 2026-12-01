@@ -589,12 +589,30 @@ fn format_sentence_ending(mut text: String, mode: SentenceEndingPunctuation) -> 
 fn output_text(settings: &Settings, text: String) -> String {
     #[cfg(target_os = "macos")]
     let text = crate::chinese::convert(settings.chinese_output, settings.use_taiwan_terms, text);
-    if settings.strip_punctuation {
-        return voicekey_core::util::strip_punctuation(&text);
-    }
+    let text = if settings.strip_punctuation {
+        voicekey_core::util::strip_punctuation(&text)
+    } else {
+        #[cfg(target_os = "macos")]
+        let text = format_sentence_ending(text, settings.sentence_ending_punctuation);
+        text
+    };
     #[cfg(target_os = "macos")]
-    let text = format_sentence_ending(text, settings.sentence_ending_punctuation);
+    let text = space_output(settings, text);
     text
+}
+
+#[cfg(target_os = "macos")]
+fn space_output(settings: &Settings, text: String) -> String {
+    if settings.space_between_chinese_and_alphanumerics {
+        crate::chinese::space_alphanumerics(text)
+    } else {
+        text
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn preview_output(settings: &Settings, text: String) -> String {
+    space_output(settings, crate::chinese::convert(settings.chinese_output, settings.use_taiwan_terms, text))
 }
 
 fn polished_output_text(settings: &Settings, text: String) -> String {
@@ -1092,7 +1110,7 @@ impl Ctl {
         let settings = self.settings.read().unwrap();
         let text = if settings.live_text { self.segs.text() } else { String::new() };
         #[cfg(target_os = "macos")]
-        let text = crate::chinese::convert(settings.chinese_output, settings.use_taiwan_terms, text);
+        let text = preview_output(&settings, text);
         drop(settings);
         ui::hud(&self.app, if self.recording { "listen" } else { "wait" }, &text, ch);
     }
@@ -1987,21 +2005,18 @@ impl Ctl {
             Mode::Pick => {
                 #[cfg(target_os = "macos")]
                 let (rows, finalized) = {
-                    let (script, use_taiwan_terms) = {
-                        let settings = self.settings.read().unwrap();
-                        (settings.chinese_output, settings.use_taiwan_terms)
-                    };
+                    let settings = self.settings.read().unwrap();
                     let mut rows = self.rows.clone();
                     for row in &mut rows {
                         if matches!(row.state, RowState::Listen | RowState::Wait | RowState::Final) {
-                            row.text = crate::chinese::convert(script, use_taiwan_terms, std::mem::take(&mut row.text));
+                            row.text = preview_output(&settings, std::mem::take(&mut row.text));
                         }
                     }
                     let mut finalized = self.finalized.clone();
                     if let Some(row) = finalized.as_mut().filter(|row| {
                         matches!(row.state, LlmState::Busy | LlmState::Ready | LlmState::Skipped)
                     }) {
-                        row.text = crate::chinese::convert(script, use_taiwan_terms, std::mem::take(&mut row.text));
+                        row.text = preview_output(&settings, std::mem::take(&mut row.text));
                     }
                     (rows, finalized)
                 };
@@ -2060,6 +2075,23 @@ mod tests {
     use super::{awaits_choice, jev_finals, seal_slow_rows, FinalizedRow, JevConfig, JevState, LlmState, PickProgress, Row, RowState, Segments, SelectionThreshold};
     use std::time::{Duration, Instant};
     use crate::settings::Channel;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn output_spacing_works_with_conversion_and_punctuation_settings() {
+        let mut settings = super::Settings::default();
+        let input = "支援VoiceKey2.0，2026年。";
+        assert_eq!(super::output_text(&settings, input.into()), input);
+        settings.space_between_chinese_and_alphanumerics = true;
+        settings.sentence_ending_punctuation = super::SentenceEndingPunctuation::Auto;
+        assert_eq!(super::output_text(&settings, input.into()), "支援 VoiceKey2.0，2026 年");
+        settings.strip_punctuation = true;
+        assert_eq!(super::output_text(&settings, "首先，AI整理".into()), "首先 AI 整理");
+        assert_eq!(
+            super::polished_output_text(&settings, "這是AI。\n\n錄了3.5分鐘！".into()),
+            "這是 AI\n\n錄了 3.5 分鐘",
+        );
+    }
 
     #[test]
     fn polished_output_keeps_paragraphs_when_punctuation_is_stripped() {

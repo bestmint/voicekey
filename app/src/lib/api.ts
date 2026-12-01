@@ -45,6 +45,7 @@ export interface Settings {
   soundEnabled: boolean; soundStart: string; soundProcessing: string; soundError: string;
   autostart: boolean; theme: string; lowerSystemVolume: boolean; lowerSystemVolumePercent: number; onboarded: boolean;
   jev: JevConfig; llm: LlmConfig; historyEnabled: boolean; historyLimit: number; stripPunctuation: boolean;
+  spaceBetweenChineseAndAlphanumerics: boolean;
   sentenceEndingPunctuation: SentenceEndingPunctuation;
   forcePasteWithoutTarget: boolean;
   textPolishEnabled: boolean;
