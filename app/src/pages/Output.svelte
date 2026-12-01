@@ -13,6 +13,21 @@
 <h2>{t("输出", "輸出")}</h2>
 <div class="sub">{t("识别结果如何进入输入框。", "設定辨識結果的輸入方式。")}</div>
 <div class="group">
+  {#if app.info?.platform === "mac"}
+    <div class="row">
+      <div class="lbl">{t("中文输出", "中文輸出")}<small>{t("将语音识别结果转换为所选的中文。", "將語音辨識結果轉成所選的中文。")}</small></div>
+      <div class="segc" role="group" aria-label={t("中文输出", "中文輸出")}>
+        <button type="button" lang="zh-TW" class:on={s.chineseOutput === "traditional"} aria-pressed={s.chineseOutput === "traditional"} onclick={() => save({ chineseOutput: "traditional" })}>繁體中文</button>
+        <button type="button" lang="zh-CN" class:on={s.chineseOutput === "simplified"} aria-pressed={s.chineseOutput === "simplified"} onclick={() => save({ chineseOutput: "simplified" })}>简体中文</button>
+      </div>
+    </div>
+    {#if s.chineseOutput === "traditional"}
+      <div class="row">
+        <div class="lbl">{t("转换为台湾用语", "轉換為臺灣用語")}<small id="taiwan-terms-description">{t("例如将「支持」转换为「支援」。关闭后保留原有用词，只转换为繁体字。", "例如將「支持」轉成「支援」。關閉後保留原有用詞，只轉換為繁體字。")}</small></div>
+        <button type="button" class="sw" class:on={s.useTaiwanTerms} role="switch" aria-checked={s.useTaiwanTerms} aria-label={t("转换为台湾用语", "轉換為臺灣用語")} aria-describedby="taiwan-terms-description" onclick={() => save({ useTaiwanTerms: !s.useTaiwanTerms })}></button>
+      </div>
+    {/if}
+  {/if}
   <div class="row">
     <div class="lbl">{t("边说边上屏", "邊說邊輸入")}<small>{all ? t("「多渠道」模式下需先挑选结果，此项不可用", "多服務辨識需先選擇候選文字，因此無法使用這項功能") : t("识别中的文字实时打到光标处，结束后按定稿修正；关闭后改为结束时一次性粘贴", "辨識中的文字會即時輸入到游標位置，結束後依最終結果修正。關閉時，會在辨識結束後一次貼上文字。")}</small></div>
     <button class="sw" class:on={s.streaming} disabled={all} onclick={() => save({ streaming: !s.streaming })} aria-label={t("边说边上屏", "邊說邊輸入")}></button>

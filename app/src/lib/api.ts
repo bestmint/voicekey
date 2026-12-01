@@ -12,6 +12,7 @@ import bageshuo from "../assets/logos/bageshuo.png";
 
 export type Channel = "doubao" | "wetype" | "qwen" | "baidu" | "sogou" | "iflytek" | "chatterfly" | "qwenapp" | "bageshuo" | "offline" | "wetypeoffline" | "all";
 export type InterfaceLanguage = "zh-TW" | "zh-CN";
+export type ChineseOutput = "traditional" | "simplified";
 export interface Shortcut { code: number; mods: number; name: string }
 export interface Combo { codes: number[]; name: string }
 export interface JevConfig {
@@ -42,7 +43,8 @@ export interface Settings {
   autostart: boolean; theme: string; lowerSystemVolume: boolean; lowerSystemVolumePercent: number; onboarded: boolean;
   jev: JevConfig; llm: LlmConfig; historyEnabled: boolean; historyLimit: number; stripPunctuation: boolean;
   forcePasteWithoutTarget: boolean;
-  interfaceLanguage: InterfaceLanguage;
+  interfaceLanguage: InterfaceLanguage; chineseOutput: ChineseOutput;
+  useTaiwanTerms: boolean;
 }
 export interface HistoryEntry { text: string; ts: number; channel: Channel; delivered: boolean }
 export interface HistoryView { items: HistoryEntry[]; sel: number; enabled: boolean }

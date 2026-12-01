@@ -161,4 +161,8 @@ impl Typer {
     pub fn finish(&mut self) {
         self.done = true;
     }
+
+    pub fn text(&self) -> String {
+        self.typed.iter().collect()
+    }
 }

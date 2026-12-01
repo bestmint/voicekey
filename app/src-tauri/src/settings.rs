@@ -128,6 +128,15 @@ pub enum PickPanelStart {
     Remember,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChineseOutput {
+    Simplified,
+    #[default]
+    #[serde(other)]
+    Traditional,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InterfaceLanguage {
     #[serde(rename = "zh-CN")]
@@ -199,6 +208,10 @@ pub struct Settings {
     /// 识别历史（只存内存）；默认关闭，隐私优先
     pub history_enabled: bool,
     pub history_limit: u32,
+    /// macOS 寫入文字時使用的中文書寫形式。
+    pub chinese_output: ChineseOutput,
+    /// 繁體中文輸出是否轉換臺灣用語。
+    pub use_taiwan_terms: bool,
     /// 上屏前去除句读标点；默认关闭，候选池与 Jev 仍用原文
     pub strip_punctuation: bool,
     /// 识别不到输入位置时仍直接粘贴（不只复制）；默认关闭，可能贴到错误位置
@@ -237,6 +250,8 @@ impl Default for Settings {
             llm: voicekey_core::llm::Config::default(),
             history_enabled: false,
             history_limit: HISTORY_LIMIT_DEFAULT,
+            chinese_output: ChineseOutput::default(),
+            use_taiwan_terms: true,
             strip_punctuation: false,
             force_paste_without_target: false,
         }
@@ -350,6 +365,19 @@ mod tests {
     }
 
     #[test]
+    fn interface_and_output_preferences_round_trip_independently() {
+        for (interface, output) in [("zh-CN", "traditional"), ("zh-TW", "simplified")] {
+            let settings = serde_json::from_value::<Settings>(serde_json::json!({
+                "interfaceLanguage": interface,
+                "chineseOutput": output,
+            })).unwrap();
+            let serialized = serde_json::to_value(settings).unwrap();
+            assert_eq!(serialized["interfaceLanguage"], interface);
+            assert_eq!(serialized["chineseOutput"], output);
+        }
+    }
+
+    #[test]
     fn new_and_upgraded_installs_start_expanded() {
         let old: Settings = serde_json::from_str(r#"{"channel":"all","silenceStop":false}"#).unwrap();
         assert_eq!(old.channel, Channel::All);
@@ -433,6 +461,19 @@ mod tests {
         assert_eq!(v["forcePasteWithoutTarget"], true);
         let back: Settings = serde_json::from_value(v).unwrap();
         assert!(back.force_paste_without_target);
+    }
+
+    #[test]
+    fn chinese_output_defaults_to_taiwan_and_saves_selection() {
+        let legacy: Settings = serde_json::from_str(r#"{"channel":"qwen"}"#).unwrap();
+        assert_eq!(legacy.chinese_output, ChineseOutput::Traditional);
+        assert_eq!(legacy.channel, Channel::Qwen);
+
+        let simplified: Settings =
+            serde_json::from_str(r#"{"chineseOutput":"simplified"}"#).unwrap();
+        assert_eq!(simplified.chinese_output, ChineseOutput::Simplified);
+        assert_eq!(serde_json::to_value(simplified).unwrap()["chineseOutput"], "simplified");
+        assert_eq!(serde_json::to_value(legacy).unwrap()["chineseOutput"], "traditional");
     }
 
     #[test]

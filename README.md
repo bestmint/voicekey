@@ -79,6 +79,8 @@ xattr -dr com.apple.quarantine /Applications/VoiceKey.app
 
 旧版原生 Swift 实现（仅 macOS 15+）保留在 [`legacy`](https://github.com/J3n5en/voicekey/tree/legacy) 分支。
 
+目前 macOS 版預設使用繁體中文介面與輸出，採用臺灣用語。可在「設定 → 通用 → 介面語言」切換顯示語言，在「設定 → 輸出 → 中文輸出」切換語音辨識結果的中文格式。兩項設定可分別選擇，中文轉換在本機完成。
+
 ## 使用
 
 1. 首次启动会打开引导：授予 **辅助功能**（仅 macOS，用于监听快捷键和上屏）和 **麦克风** 权限，并试说一句

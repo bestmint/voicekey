@@ -48,7 +48,8 @@
     "macOS": {
       "minimumSystemVersion": "13.0",
       "files": {
-        "Resources/zh-TW.lproj/InfoPlist.strings": "resources/zh-TW.lproj/InfoPlist.strings"
+        "Resources/zh-TW.lproj/InfoPlist.strings": "resources/zh-TW.lproj/InfoPlist.strings",
+        "Resources/OpenCC-LICENSE.txt": "resources/OpenCC-LICENSE.txt"
       },
       "infoPlist": "Info.plist",
       "signingIdentity": "-",

@@ -507,24 +507,28 @@ fn should_paste(allowed: bool, force: bool) -> bool {
     allowed || force
 }
 
-/// 上屏前按设置去除标点；只用于真正写入焦点/剪贴板/历史的文字
-fn output_text(strip: bool, text: String) -> String {
-    if strip {
-        voicekey_core::util::strip_punctuation(&text)
-    } else {
-        text
+/// 依輸出設定轉換要寫入輸入框、剪貼簿和辨識記錄的文字。
+fn output_text(settings: &Settings, text: String) -> String {
+    #[cfg(target_os = "macos")]
+    let text = crate::chinese::convert(settings.chinese_output, settings.use_taiwan_terms, text);
+    if settings.strip_punctuation {
+        return voicekey_core::util::strip_punctuation(&text);
     }
+    text
 }
 
 /// 能输入（或开启强制上屏）就粘贴；否则只写剪贴板，并用和 insert() 相同的浮层提示。结果同时记入识别历史。
 fn deliver_text(app: &AppHandle, text: &str, ch: Channel) -> bool {
-    let strip = app.state::<AppState>().settings.read().unwrap().strip_punctuation;
-    let text = &output_text(strip, text.to_owned());
+    let text = {
+        let state = app.state::<AppState>();
+        let settings = state.settings.read().unwrap();
+        output_text(&settings, text.to_owned())
+    };
     if text.is_empty() {
         return false;
     }
-    let ok = paste_or_copy(app, text, ch);
-    crate::history::record(app, text, ch, ok);
+    let ok = paste_or_copy(app, &text, ch);
+    crate::history::record(app, &text, ch, ok);
     ok
 }
 
@@ -569,7 +573,7 @@ impl Ctl {
     }
 
     fn output_text(&self, text: String) -> String {
-        output_text(self.settings.read().unwrap().strip_punctuation, text)
+        output_text(&self.settings.read().unwrap(), text)
     }
 
     fn handle(&mut self, m: Msg) {
@@ -962,7 +966,11 @@ impl Ctl {
     }
 
     fn hud_single(&self, ch: Channel) {
-        let text = if self.settings.read().unwrap().live_text { self.segs.text() } else { String::new() };
+        let settings = self.settings.read().unwrap();
+        let text = if settings.live_text { self.segs.text() } else { String::new() };
+        #[cfg(target_os = "macos")]
+        let text = crate::chinese::convert(settings.chinese_output, settings.use_taiwan_terms, text);
+        drop(settings);
         ui::hud(&self.app, if self.recording { "listen" } else { "wait" }, &text, ch);
     }
 
@@ -1252,6 +1260,7 @@ impl Ctl {
         }
         let mode = self.mode;
         let streamed = self.typer.is_some();
+        let streamed_text = message.as_ref().and_then(|_| self.typer.as_ref().map(Typer::text));
         let partial = match mode {
             Mode::Single(_) => self.segs.text(),
             Mode::Pick => self.rows.get(self.sel).map(|r| r.text.clone()).unwrap_or_default(),
@@ -1280,10 +1289,8 @@ impl Ctl {
             return;
         }
         // 超时打断时，非流式还没写进输入框的中间结果补上；用户主动取消不补写
-        if message.is_some() && streamed {
-            if let Mode::Single(ch) = mode {
-                crate::history::record(&self.app, &self.output_text(partial.clone()), ch, true);
-            }
+        if let (Mode::Single(ch), Some(text)) = (mode, streamed_text) {
+            crate::history::record(&self.app, &text, ch, true);
         }
         if message.is_some() && !streamed && !partial.is_empty() {
             if mode == Mode::Pick {
@@ -1819,6 +1826,28 @@ impl Ctl {
         };
         match self.mode {
             Mode::Pick => {
+                #[cfg(target_os = "macos")]
+                let (rows, finalized) = {
+                    let (script, use_taiwan_terms) = {
+                        let settings = self.settings.read().unwrap();
+                        (settings.chinese_output, settings.use_taiwan_terms)
+                    };
+                    let mut rows = self.rows.clone();
+                    for row in &mut rows {
+                        if matches!(row.state, RowState::Listen | RowState::Wait | RowState::Final) {
+                            row.text = crate::chinese::convert(script, use_taiwan_terms, std::mem::take(&mut row.text));
+                        }
+                    }
+                    let mut finalized = self.finalized.clone();
+                    if let Some(row) = finalized.as_mut().filter(|row| {
+                        matches!(row.state, LlmState::Busy | LlmState::Ready | LlmState::Skipped)
+                    }) {
+                        row.text = crate::chinese::convert(script, use_taiwan_terms, std::mem::take(&mut row.text));
+                    }
+                    (rows, finalized)
+                };
+                #[cfg(target_os = "macos")]
+                let model = Model { rows: &rows, finalized: finalized.as_ref(), ..model };
                 let _ = self.app.emit_to("pick", "pick", model);
             }
             _ => {

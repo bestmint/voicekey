@@ -1,0 +1,231 @@
+//! Offline output conversion using the bundled OpenCC Taiwan and Simplified dictionaries.
+
+use crate::settings::ChineseOutput;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+#[derive(Default)]
+struct Dictionary {
+    entries: HashMap<&'static str, &'static str>,
+    max_key_bytes: HashMap<char, usize>,
+}
+
+impl Dictionary {
+    fn load(sources: &[&'static str]) -> Self {
+        let mut dictionary = Self::default();
+        for line in sources.iter().flat_map(|source| source.lines()) {
+            let (key, choices) = line
+                .split_once('\t')
+                .expect("invalid OpenCC dictionary entry");
+            let first = key.chars().next().expect("empty OpenCC dictionary key");
+            // The first value is OpenCC's preferred conversion. In a merged group,
+            // the first dictionary takes precedence when the same key occurs twice.
+            let value = choices.split(' ').next().unwrap_or(choices);
+            dictionary.entries.entry(key).or_insert(value);
+            let max = dictionary.max_key_bytes.entry(first).or_default();
+            *max = (*max).max(key.len());
+        }
+        dictionary
+    }
+
+    fn longest_prefix(&self, text: &str) -> Option<(usize, &'static str)> {
+        let first = text.chars().next()?;
+        let max = (*self.max_key_bytes.get(&first)?).min(text.len());
+        (first.len_utf8()..=max).rev().find_map(|bytes| {
+            let key = text.get(..bytes)?;
+            self.entries.get(key).map(|&value| (bytes, value))
+        })
+    }
+}
+
+fn apply_group(group: &[Dictionary], mut text: &str, out: &mut String) {
+    while let Some(first) = text.chars().next() {
+        if let Some((len, value)) = group.iter().find_map(|dict| dict.longest_prefix(text)) {
+            out.push_str(value);
+            text = &text[len..];
+        } else {
+            out.push(first);
+            text = &text[first.len_utf8()..];
+        }
+    }
+}
+
+struct Converter {
+    stages: [Vec<Dictionary>; 2],
+    segmentation_stage: usize,
+}
+
+impl Converter {
+    fn taiwan() -> Self {
+        // OpenCC s2twp: union the phrase dictionaries, then prefer that group over
+        // single-character mappings. Apply Taiwan phrases before variant characters.
+        let phrases = Dictionary::load(&[
+            include_str!("chinese/STPhrases.txt"),
+            include_str!("chinese/STPhrases_GeneratedFromRegionalPhrases.txt"),
+        ]);
+        Self {
+            stages: [
+                vec![
+                    phrases,
+                    Dictionary::load(&[include_str!("chinese/STCharacters.txt")]),
+                ],
+                vec![
+                    Dictionary::load(&[include_str!("chinese/TWPhrases.txt")]),
+                    Dictionary::load(&[include_str!("chinese/TWVariantsPhrases.txt")]),
+                    Dictionary::load(&[include_str!("chinese/TWVariants.txt")]),
+                ],
+            ],
+            segmentation_stage: 0,
+        }
+    }
+
+    fn simplified() -> Self {
+        // OpenCC tw2sp: reverse Taiwan phrases and variants before simplification.
+        // Omit the optional extended dictionary that can produce unsupported glyphs.
+        Self {
+            stages: [
+                vec![
+                    Dictionary::load(&[include_str!("chinese/TWPhrasesRev.txt")]),
+                    Dictionary::load(&[include_str!("chinese/TWVariantsRevPhrases.txt")]),
+                    Dictionary::load(&[include_str!("chinese/TWVariantsRev.txt")]),
+                ],
+                vec![
+                    Dictionary::load(&[include_str!("chinese/TSPhrases.txt")]),
+                    Dictionary::load(&[include_str!("chinese/TSCharacters.txt")]),
+                ],
+            ],
+            segmentation_stage: 1,
+        }
+    }
+
+    fn convert(&self, text: &str, second_stage: &[Dictionary]) -> String {
+        let phrases = &self.stages[self.segmentation_stage][0];
+        let mut output = String::with_capacity(text.len());
+        let mut intermediate = String::new();
+        let mut append_segment = |segment: &str| {
+            intermediate.clear();
+            apply_group(&self.stages[0], segment, &mut intermediate);
+            apply_group(second_stage, &intermediate, &mut output);
+        };
+
+        // Recognized phrases are individual segments. Adjacent unmatched
+        // characters stay together so later stages can still match regional terms.
+        let mut start = 0;
+        let mut offset = 0;
+        while let Some(c) = text[offset..].chars().next() {
+            if let Some((len, _)) = phrases.longest_prefix(&text[offset..]) {
+                append_segment(&text[start..offset]);
+                append_segment(&text[offset..offset + len]);
+                offset += len;
+                start = offset;
+            } else {
+                offset += c.len_utf8();
+            }
+        }
+        append_segment(&text[start..]);
+        output
+    }
+}
+
+pub fn convert(script: ChineseOutput, use_taiwan_terms: bool, text: String) -> String {
+    // ASCII text, URLs, and numbers with no Chinese characters can bypass the dictionaries.
+    if text.is_ascii() {
+        return text;
+    }
+    static NORMALIZATION: OnceLock<Dictionary> = OnceLock::new();
+    static TAIWAN: OnceLock<Converter> = OnceLock::new();
+    static SIMPLIFIED: OnceLock<Converter> = OnceLock::new();
+
+    let normalization = NORMALIZATION.get_or_init(|| {
+        Dictionary::load(&[include_str!("chinese/CJK_Compatibility_Ideographs.txt")])
+    });
+    let mut normalized = String::with_capacity(text.len());
+    apply_group(std::slice::from_ref(normalization), &text, &mut normalized);
+    match script {
+        ChineseOutput::Traditional => {
+            let converter = TAIWAN.get_or_init(Converter::taiwan);
+            // OpenCC s2tw leaves out TWPhrases and keeps the character variant rules.
+            let first_dictionary = usize::from(!use_taiwan_terms);
+            converter.convert(&normalized, &converter.stages[1][first_dictionary..])
+        }
+        ChineseOutput::Simplified => {
+            let converter = SIMPLIFIED.get_or_init(Converter::simplified);
+            converter.convert(&normalized, &converter.stages[1])
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn taiwan_output_uses_regional_phrases_and_context() {
+        assert_eq!(
+            convert(
+                ChineseOutput::Traditional,
+                true,
+                "用鼠标打开软件，下载视频。头发乱了，继续开发。".into(),
+            ),
+            "用滑鼠開啟軟體，下載影片。頭髮亂了，繼續開發。"
+        );
+        assert_eq!(
+            convert(
+                ChineseOutput::Traditional,
+                true,
+                "這個軟件的打印機與網絡連線。".into(),
+            ),
+            "這個軟體的印表機與網路連線。"
+        );
+    }
+
+    #[test]
+    fn traditional_output_can_preserve_terms_and_still_convert_variants() {
+        let text = "在台湾吃面的时候，皇后在后面说：我支持开发能下载视频的软件。";
+        assert_eq!(
+            convert(ChineseOutput::Traditional, false, text.into()),
+            "在臺灣吃麵的時候，皇后在後面說：我支持開發能下載視頻的軟件。"
+        );
+        assert_eq!(
+            convert(ChineseOutput::Traditional, true, text.into()),
+            "在臺灣吃麵的時候，皇后在後面說：我支援開發能下載影片的軟體。"
+        );
+        assert_eq!(
+            convert(ChineseOutput::Traditional, false, "請支持繁體軟件，皇后的头发。".into()),
+            "請支持繁體軟件，皇后的頭髮。"
+        );
+    }
+
+    #[test]
+    fn simplified_output_handles_taiwan_phrases_and_mixed_input() {
+        for use_taiwan_terms in [false, true] {
+            assert_eq!(
+                convert(
+                    ChineseOutput::Simplified,
+                    use_taiwan_terms,
+                    "用滑鼠開啟軟體，下载影片。頭髮變乾了。".into(),
+                ),
+                "用鼠标打开软件，下载视频。头发变干了。"
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_ascii_numbers_and_emoji_in_mixed_text() {
+        assert_eq!(
+            convert(
+                ChineseOutput::Traditional,
+                false,
+                "欢迎使用 VoiceKey 2.0 😊：https://example.com/a?q=mac".into(),
+            ),
+            "歡迎使用 VoiceKey 2.0 😊：https://example.com/a?q=mac"
+        );
+        for script in [ChineseOutput::Traditional, ChineseOutput::Simplified] {
+            assert_eq!(
+                convert(script, true, "Hello, world! 2.0 😊".into()),
+                "Hello, world! 2.0 😊"
+            );
+            assert_eq!(convert(script, true, String::new()), "");
+        }
+    }
+}
