@@ -137,6 +137,16 @@ pub enum ChineseOutput {
     Traditional,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SentenceEndingPunctuation {
+    Remove,
+    Auto,
+    #[default]
+    #[serde(other)]
+    Keep,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InterfaceLanguage {
     #[serde(rename = "zh-CN")]
@@ -214,6 +224,8 @@ pub struct Settings {
     pub use_taiwan_terms: bool,
     /// 上屏前去除句读标点；默认关闭，候选池与 Jev 仍用原文
     pub strip_punctuation: bool,
+    /// macOS 輸入前如何處理整筆辨識結果末尾的標點。
+    pub sentence_ending_punctuation: SentenceEndingPunctuation,
     /// 识别不到输入位置时仍直接粘贴（不只复制）；默认关闭，可能贴到错误位置
     pub force_paste_without_target: bool,
 }
@@ -253,6 +265,7 @@ impl Default for Settings {
             chinese_output: ChineseOutput::default(),
             use_taiwan_terms: true,
             strip_punctuation: false,
+            sentence_ending_punctuation: SentenceEndingPunctuation::default(),
             force_paste_without_target: false,
         }
     }
@@ -281,10 +294,30 @@ impl Settings {
     pub fn load() -> Self {
         let mut s: Settings = std::fs::read(data_file("settings.json"))
             .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|b| Self::from_saved_json(&b).ok())
             .unwrap_or_default();
         s.sanitize();
         s
+    }
+
+    fn from_saved_json(bytes: &[u8]) -> serde_json::Result<Self> {
+        let mut saved: serde_json::Value = serde_json::from_slice(bytes)?;
+        if let Some(fields) = saved.as_object_mut() {
+            let legacy = fields
+                .remove("stripTrailingPunctuation")
+                .and_then(|value| value.as_bool());
+            if let Some(strip) = legacy {
+                let mode = if strip {
+                    SentenceEndingPunctuation::Remove
+                } else {
+                    SentenceEndingPunctuation::Keep
+                };
+                fields
+                    .entry("sentenceEndingPunctuation")
+                    .or_insert(serde_json::to_value(mode)?);
+            }
+        }
+        serde_json::from_value(saved)
     }
 
     pub fn save(&self) {
@@ -461,6 +494,46 @@ mod tests {
         assert_eq!(v["forcePasteWithoutTarget"], true);
         let back: Settings = serde_json::from_value(v).unwrap();
         assert!(back.force_paste_without_target);
+    }
+
+    #[test]
+    fn saved_trailing_punctuation_preference_migrates_without_overriding_new_mode() {
+        use SentenceEndingPunctuation::{Auto, Keep, Remove};
+
+        for (saved, expected) in [
+            (r#"{"stripPunctuation":true}"#, Keep),
+            (r#"{"stripPunctuation":true,"stripTrailingPunctuation":false}"#, Keep),
+            (r#"{"stripPunctuation":true,"stripTrailingPunctuation":true}"#, Remove),
+            (r#"{"stripPunctuation":true,"stripTrailingPunctuation":true,"sentenceEndingPunctuation":"keep"}"#, Keep),
+            (r#"{"stripPunctuation":true,"stripTrailingPunctuation":true,"sentenceEndingPunctuation":"auto"}"#, Auto),
+            (r#"{"stripPunctuation":true,"sentenceEndingPunctuation":"future"}"#, Keep),
+        ] {
+            let settings = Settings::from_saved_json(saved.as_bytes()).unwrap();
+            assert_eq!(settings.sentence_ending_punctuation, expected);
+            assert!(settings.strip_punctuation);
+            assert!(settings.use_taiwan_terms);
+        }
+    }
+
+    #[test]
+    fn sentence_ending_punctuation_and_taiwan_terms_round_trip_independently() {
+        use SentenceEndingPunctuation::{Auto, Keep, Remove};
+
+        for (mode, label) in [(Keep, "keep"), (Remove, "remove"), (Auto, "auto")] {
+            let settings = Settings {
+                sentence_ending_punctuation: mode,
+                use_taiwan_terms: false,
+                ..Settings::default()
+            };
+            let saved = serde_json::to_value(settings).unwrap();
+            assert_eq!(saved["sentenceEndingPunctuation"], label);
+            assert_eq!(saved["useTaiwanTerms"], false);
+            assert!(saved.get("stripTrailingPunctuation").is_none());
+            let restored: Settings = serde_json::from_value(saved).unwrap();
+            assert_eq!(restored.sentence_ending_punctuation, mode);
+            assert!(!restored.use_taiwan_terms);
+            assert!(!restored.strip_punctuation);
+        }
     }
 
     #[test]
