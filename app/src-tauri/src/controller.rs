@@ -30,6 +30,7 @@ pub enum Msg {
     PickUi { session: u64, action: PickAction },
     CompareToggle,
     CompareStop,
+    RecognitionSettingsChanged,
     Meter(bool),
     RefreshMeter,
     /// 设置页在录音中即时调整 ducking；worker 自己负责所有权判断、平滑重定向和安全恢复。
@@ -477,7 +478,11 @@ const PREROLL: usize = 50;
 
 pub fn spawn(app: AppHandle, qwen: Arc<QwenEngine>, rx: UnboundedReceiver<Msg>) {
     let st = app.state::<AppState>();
-    let volume_fraction = st.settings.read().unwrap().retained_system_volume_fraction();
+    let volume_fraction = {
+        let settings = st.settings.read().unwrap();
+        sync_offline_retention(&settings);
+        settings.retained_system_volume_fraction()
+    };
     let mut engines: HashMap<Channel, Arc<dyn Engine>> = HashMap::new();
     engines.insert(Channel::Doubao, Arc::new(DoubaoEngine));
     engines.insert(Channel::Wetype, Arc::new(WeTypeEngine::default()));
@@ -667,6 +672,12 @@ fn paste_or_copy(app: &AppHandle, text: &str, ch: Channel) -> bool {
     ok
 }
 
+fn sync_offline_retention(settings: &Settings) {
+    let selected = |ch| settings.channel == ch || (settings.channel == Channel::All && settings.multi.contains(&ch));
+    offline::set_retained(selected(Channel::Offline));
+    wtoffline::set_retained(selected(Channel::WetypeOffline));
+}
+
 impl Ctl {
     async fn run(mut self, mut rx: UnboundedReceiver<Msg>) {
         let mut retry = tokio::time::interval(Duration::from_secs(2));
@@ -677,10 +688,16 @@ impl Ctl {
                     let was_idle = self.mode == Mode::Idle;
                     self.handle(m);
                     if !was_idle && self.mode == Mode::Idle {
+                        self.segs = Segments::default();
+                        self.rows = Vec::new();
+                        self.row_segs = Vec::new();
+                        self.front = None;
                         self.refresh_meter();
                     }
                 }
                 _ = retry.tick() => {
+                    offline::release_idle();
+                    wtoffline::release_idle();
                     // 驱动可能先公布输入通道，稍后才允许打开；只重试用户正在看的电平表。
                     if self.meter_enabled && self.mode == Mode::Idle && self.meter.is_none() {
                         self.refresh_meter();
@@ -741,7 +758,9 @@ impl Ctl {
             }
             Msg::Flush => {
                 self.flush_pending = false;
-                self.emit_rows();
+                if matches!(self.mode, Mode::Pick | Mode::Compare) {
+                    self.emit_rows();
+                }
             }
             Msg::JevDone { gen, token, res } => self.jev_done(gen, token, res),
             Msg::LlmDelta { gen, token, text } => self.llm_delta(gen, token, text),
@@ -758,6 +777,7 @@ impl Ctl {
                 _ => {}
             },
             Msg::CompareStop if self.mode == Mode::Compare => self.abort(None),
+            Msg::RecognitionSettingsChanged => sync_offline_retention(&self.settings.read().unwrap()),
             Msg::Meter(on) => {
                 self.meter_enabled = on;
                 self.refresh_meter();
@@ -1338,7 +1358,11 @@ impl Ctl {
                         self.play_after_restore(SoundEvent::Error);
                     }
                 }
-                self.emit_rows();
+                if self.mode == Mode::Idle {
+                    self.emit_rows_now();
+                } else {
+                    self.emit_rows();
+                }
             }
             Mode::Idle => {}
         }
@@ -1430,7 +1454,7 @@ impl Ctl {
                     }
                 }
             }
-            self.emit_rows();
+            self.emit_rows_now();
             return;
         }
         // 超时打断时，非流式还没写进输入框的中间结果补上；用户主动取消不补写

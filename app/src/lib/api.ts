@@ -116,9 +116,15 @@ export function esc(s: string) {
   return s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
 }
 
+const MAX_DIFF_TEXT_LENGTH = 4_096;
+const MAX_DIFF_CELLS = 1_000_000;
+
 /** 定稿与中间结果比对，标出新增/改动的字 */
 export function diffMark(a: string, b: string): string {
+  // 长稿仍完整显示，避免分配过大的字符数组、比对表或逐字标记。
+  if (!b || a === b || a.length > MAX_DIFF_TEXT_LENGTH || b.length > MAX_DIFF_TEXT_LENGTH) return esc(b);
   const A = [...a], B = [...b], n = A.length, m = B.length;
+  if ((n + 1) * (m + 1) > MAX_DIFF_CELLS) return esc(b);
   const d = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
     d[i][j] = A[i] === B[j] ? d[i + 1][j + 1] + 1 : Math.max(d[i + 1][j], d[i][j + 1]);

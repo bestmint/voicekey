@@ -52,9 +52,14 @@ pub fn update_settings<R: Runtime>(app: &AppHandle<R>, f: impl FnOnce(&mut Setti
         let st = app.state::<AppState>();
         let mut g = st.settings.write().unwrap();
         let previous_language = g.interface_language;
+        let previous_channel = g.channel;
+        let previous_multi = g.multi.clone();
         f(&mut g);
         g.sanitize();
         g.save();
+        if g.channel != previous_channel || g.multi != previous_multi {
+            let _ = st.tx.send(Msg::RecognitionSettingsChanged);
+        }
         (g.clone(), g.interface_language != previous_language)
     };
     history::configure(&s);

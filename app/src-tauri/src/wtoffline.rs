@@ -4,12 +4,12 @@ use futures_util::StreamExt;
 use md5::{Digest, Md5};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
 use tokio::io::AsyncWriteExt;
 use voicekey_core::{util::data_dir, Engine};
-use voicekey_wtlocal::{pack, LocalEngine};
+use voicekey_wtlocal::{pack, ManagedLocalEngine};
 
 pub fn dir() -> PathBuf {
     data_dir().join("wtoffline")
@@ -21,7 +21,20 @@ pub fn installed() -> bool {
 }
 
 pub fn engine() -> Arc<dyn Engine> {
-    Arc::new(LocalEngine { dir: dir() })
+    managed_engine().clone()
+}
+
+pub fn set_retained(retained: bool) {
+    managed_engine().set_retained(retained);
+}
+
+pub fn release_idle() {
+    managed_engine().release_idle();
+}
+
+fn managed_engine() -> &'static Arc<ManagedLocalEngine> {
+    static ENGINE: OnceLock<Arc<ManagedLocalEngine>> = OnceLock::new();
+    ENGINE.get_or_init(|| Arc::new(ManagedLocalEngine::new(dir())))
 }
 
 static STATUS: Mutex<Option<Value>> = Mutex::new(None);

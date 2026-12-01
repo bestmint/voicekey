@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -131,15 +132,18 @@ async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
 
 // MARK: - worker 子进程
 
-/// 离线识别子进程（VoiceKey --offline-worker <model>，stdin/stdout JSON-lines），崩溃不影响主进程，空闲 5 分钟退出释放内存
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// 子进程只能处理一条识别流，整个 begin/chunk/end 会话共用同一把锁。
 struct Worker {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     stdout: Option<BufReader<ChildStdout>>,
-    gen: u64,
+    idle_since: Option<Instant>,
 }
 
-static WORKER: Mutex<Worker> = Mutex::new(Worker { child: None, stdin: None, stdout: None, gen: 0 });
+static WORKER: Mutex<Worker> = Mutex::new(Worker { child: None, stdin: None, stdout: None, idle_since: None });
+static RETAINED: AtomicBool = AtomicBool::new(false);
 
 impl Worker {
     fn launch(&mut self) -> Result<()> {
@@ -163,19 +167,28 @@ impl Worker {
         self.child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_none())
     }
 
-    fn stop(&mut self) {
-        if let Some(mut c) = self.child.take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
+    fn take_child(&mut self) -> Option<Child> {
         self.stdin = None;
         self.stdout = None;
+        self.idle_since = None;
+        self.child.take()
+    }
+
+    fn stop(&mut self) {
+        if let Some(child) = self.take_child() {
+            stop_child(child);
+        }
+    }
+
+    fn finish_use(&mut self) {
+        if RETAINED.load(Ordering::Relaxed) {
+            self.idle_since = Some(Instant::now());
+        } else {
+            self.stop();
+        }
     }
 
     fn call(&mut self, op: &str, b64: Option<&str>) -> Result<String> {
-        if !self.running() {
-            self.launch()?;
-        }
         let mut req = json!({ "op": op });
         if let Some(b) = b64 {
             req["b64"] = json!(b);
@@ -198,28 +211,69 @@ impl Worker {
         }
         Ok(v["text"].as_str().unwrap_or_default().to_string())
     }
-}
 
-fn schedule_idle(gen: u64) {
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(300));
-        let mut w = WORKER.lock().unwrap();
-        if w.gen == gen {
-            w.stop();
+    fn recognize(&mut self, mut audio: Audio, partial: Partial, cancelled: &AtomicBool) -> Result<String> {
+        if !self.running() {
+            self.launch()?;
         }
-    });
+        self.call("begin", None)?;
+        let mut pcm = Vec::new();
+        let mut last = String::new();
+        loop {
+            let frame = audio.blocking_recv();
+            if cancelled.load(Ordering::Relaxed) {
+                bail!("识别已取消");
+            }
+            if let Some(f) = &frame {
+                pcm.extend(f.iter().flat_map(|s| s.to_le_bytes()));
+            }
+            // 每 100ms PCM 提交一次，也提交末尾不足 100ms 的数据。
+            if pcm.len() >= 3200 || (frame.is_none() && !pcm.is_empty()) {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(&pcm);
+                pcm.clear();
+                let text = self.call("chunk", Some(&b64))?;
+                if !text.is_empty() && text != last {
+                    partial(&text);
+                    last = text;
+                }
+            }
+            if frame.is_none() {
+                return self.call("end", None);
+            }
+        }
+    }
 }
 
-async fn call(op: &'static str, b64: Option<String>) -> Result<String> {
-    tokio::task::spawn_blocking(move || {
-        let mut w = WORKER.lock().unwrap();
-        w.gen += 1;
-        let r = w.call(op, b64.as_deref());
-        schedule_idle(w.gen);
-        r
-    })
-    .await
-    .map_err(|e| anyhow!("{e}"))?
+pub fn set_retained(retained: bool) {
+    if RETAINED.swap(retained, Ordering::Relaxed) && !retained {
+        release_idle();
+    }
+}
+
+/// 由控制器共用的定时器检查，避免每个 PCM 块都创建一个休眠线程。
+pub fn release_idle() {
+    let Some(child) = WORKER.try_lock().ok().and_then(|mut w| {
+        let expired = w.idle_since.is_some_and(|t| t.elapsed() >= IDLE_TIMEOUT);
+        if !RETAINED.load(Ordering::Relaxed) || expired {
+            w.take_child()
+        } else {
+            None
+        }
+    }) else { return };
+    tauri::async_runtime::spawn_blocking(move || stop_child(child));
+}
+
+fn stop_child(mut child: Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 pub struct OfflineEngine;
@@ -227,53 +281,40 @@ pub struct OfflineEngine;
 #[async_trait::async_trait]
 impl Engine for OfflineEngine {
     async fn prewarm(&self) {
-        if !installed() {
+        if !RETAINED.load(Ordering::Relaxed) || !installed() {
             return;
         }
         let _ = tokio::task::spawn_blocking(|| {
-            let mut w = WORKER.lock().unwrap();
-            w.gen += 1;
-            if !w.running() {
-                let _ = w.launch();
+            if let Ok(mut w) = WORKER.try_lock() {
+                if RETAINED.load(Ordering::Relaxed) {
+                    if !w.running() {
+                        let _ = w.launch();
+                    }
+                    w.finish_use();
+                }
             }
-            schedule_idle(w.gen);
         })
         .await;
     }
 
-    async fn run(&self, mut audio: Audio, partial: Partial) -> Result<String> {
-        if !installed() {
-            bail!("离线模型未就绪，请在设置中查看下载进度");
-        }
-        call("begin", None).await?;
-        let r: Result<String> = async {
-            let (mut pcm, mut last) = (Vec::<u8>::new(), String::new());
-            loop {
-                let frame = audio.recv().await;
-                if let Some(f) = &frame {
-                    pcm.extend(f.iter().flat_map(|s| s.to_le_bytes()));
-                }
-                // 100ms 一块，引擎按此粒度处理
-                if pcm.len() >= 3200 || (frame.is_none() && !pcm.is_empty()) {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&pcm);
-                    pcm.clear();
-                    let text = call("chunk", Some(b64)).await?;
-                    if !text.is_empty() && text != last {
-                        partial(&text);
-                        last = text;
-                    }
-                }
-                if frame.is_none() {
-                    break;
-                }
+    async fn run(&self, audio: Audio, partial: Partial) -> Result<String> {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let _cancel_on_drop = CancelOnDrop(cancelled.clone());
+        tokio::task::spawn_blocking(move || {
+            let mut w = WORKER.lock().unwrap();
+            if cancelled.load(Ordering::Relaxed) {
+                bail!("识别已取消");
             }
-            call("end", None).await
-        }
-        .await;
-        if r.is_err() {
-            let _ = call("cancel", None).await;
-        }
-        r
+            let result = w.recognize(audio, partial, &cancelled);
+            if result.is_err() {
+                w.stop();
+            } else {
+                w.finish_use();
+            }
+            result
+        })
+        .await
+        .map_err(|e| anyhow!("{e}"))?
     }
 }
 
