@@ -21,10 +21,12 @@ export interface JevConfig {
   selectionThreshold: "half" | "twoThirds" | "all"; selectionWaitMs: number;
 }
 export interface JevTested { index: number; text: string; alias: string; ms: number; key: string }
+export interface PolishThinkingOverride { baseUrl: string; model: string; parameters: string }
 export interface LlmConfig {
   enabled: boolean; baseUrl: string; apiKey: string; model: string;
   autoInsert: boolean; stream: boolean; timeoutMs: number; systemPrompt: string;
   skipSimilar: boolean; similarityThreshold: number; minAgreeChannels: number;
+  polishThinkingOverrides: PolishThinkingOverride[];
 }
 export interface LlmUsage { promptTokens: number; completionTokens: number; totalTokens: number }
 export interface LlmTested { text: string; ms: number; model: string; usage?: LlmUsage | null }

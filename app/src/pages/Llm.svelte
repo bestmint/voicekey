@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, save } from "../lib/store.svelte";
-  import { call, type LlmConfig, type LlmTested, type PromptPreview } from "../lib/api";
+  import { call, type LlmConfig, type LlmTested, type PolishThinkingOverride, type PromptPreview } from "../lib/api";
   import { t, uiMessage } from "../lib/i18n.svelte";
 
   let { connectionOnly = false }: { connectionOnly?: boolean } = $props();
@@ -12,12 +12,32 @@
   let timeoutSec = $state<number>(Math.round(d.timeoutMs / 1000));
   let simPercent = $state<number>(Math.round(d.similarityThreshold * 100));
   let urlError = $state("");
+  let polishDrafts = $state<Record<string, string>>({});
+  let parameterError = $state<{ profileKey: string; draft: string; message: string } | null>(null);
+  let savingParameters = $state(false);
+
+  type PolishProfile = Pick<PolishThinkingOverride, "baseUrl" | "model">;
+  const normalizeProfileUrl = (url: string) => url.trim().replace(/\/+$/, "");
+  const samePolishProfile = (entry: PolishProfile, profile: PolishProfile) =>
+    normalizeProfileUrl(entry.baseUrl) === profile.baseUrl && entry.model.trim() === profile.model;
+
+  const polishProfile = $derived({ baseUrl: normalizeProfileUrl(d.baseUrl), model: d.model.trim() });
+  const polishProfileKey = $derived(JSON.stringify([polishProfile.baseUrl, polishProfile.model]));
+  const savedConnection = $derived(app.s!.llm);
+  const polishOverrides = $derived(savedConnection.polishThinkingOverrides ?? []);
+  const savedParameters = $derived(polishOverrides.find((entry) => samePolishProfile(entry, polishProfile))?.parameters ?? "");
+  const polishParameters = $derived(polishDrafts[polishProfileKey] ?? savedParameters);
+  const parametersDirty = $derived(polishParameters !== savedParameters);
+  const currentParameterError = $derived(
+    parameterError?.profileKey === polishProfileKey && parameterError.draft === polishParameters ? parameterError.message : "",
+  );
 
   // 地址、Key、模型三项都填好之前视为未配置，后端同样不会发任何请求
   const missing = $derived(
     ([[t("地址", "網址"), d.baseUrl], ["API Key", d.apiKey], ["模型", d.model]] as const).filter(([, v]) => !v.trim()).map(([k]) => k),
   );
-  const ready = $derived(missing.length === 0 && !urlError);
+  const ready = $derived(missing.length === 0 && !urlError && (!connectionOnly
+    || (samePolishProfile(savedConnection, polishProfile) && savedConnection.apiKey.trim() === d.apiKey.trim())));
 
   const commit = async () => {
     d.timeoutMs = Math.max(2, Math.min(30, Number.isFinite(timeoutSec) ? timeoutSec : 8)) * 1000;
@@ -34,9 +54,10 @@
         baseUrl = app.s!.llm.baseUrl;
       }
     }
+    const current = app.s!.llm;
     const llm = connectionOnly
-      ? { ...app.s!.llm, baseUrl, apiKey: d.apiKey, model: d.model, timeoutMs: d.timeoutMs }
-      : { ...d, baseUrl };
+      ? { ...current, baseUrl, apiKey: d.apiKey, model: d.model, timeoutMs: d.timeoutMs }
+      : { ...d, baseUrl, polishThinkingOverrides: current.polishThinkingOverrides };
     save({ llm });
     if (showPreview) refreshPreview();
   };
@@ -87,11 +108,48 @@
     return t(`定稿：${details}`, `定稿 · ${details}`);
   }
 
+  async function validatePolishParameters(profileKey: string, draft: string) {
+    parameterError = null;
+    const parameters = draft.trim();
+    try {
+      await call<void>("text_polish_check_parameters", { parameters });
+      return parameters && Object.keys(JSON.parse(parameters)).length ? parameters : "";
+    } catch (error) {
+      parameterError = { profileKey, draft, message: String(error) };
+      return null;
+    }
+  }
+
+  async function savePolishParameters() {
+    const profile = polishProfile;
+    const profileKey = polishProfileKey;
+    const draft = polishParameters;
+    savingParameters = true;
+    try {
+      const parameters = await validatePolishParameters(profileKey, draft);
+      if (parameters === null) return;
+      try {
+        await call<string>("llm_check_url", { baseUrl: profile.baseUrl });
+      } catch (error) {
+        if (polishProfile.baseUrl === profile.baseUrl) urlError = String(error);
+        return;
+      }
+      const current = app.s!.llm;
+      const overrides = (current.polishThinkingOverrides ?? []).filter((entry) => !samePolishProfile(entry, profile));
+      if (parameters) overrides.push({ ...profile, parameters });
+      save({ llm: { ...current, polishThinkingOverrides: overrides } });
+      if (polishDrafts[profileKey] === draft) delete polishDrafts[profileKey];
+    } finally {
+      savingParameters = false;
+    }
+  }
+
   async function testConn() {
+    const config = connectionOnly ? { ...savedConnection } : { ...d };
     busy = true;
     testResult = null;
     try {
-      const value = await call<LlmTested>(connectionOnly ? "text_polish_test" : "llm_test", { config: { ...d } });
+      const value = await call<LlmTested>(connectionOnly ? "text_polish_test" : "llm_test", { config });
       testResult = { ok: true, value };
     } catch (e) {
       testResult = { ok: false, error: String(e) };
@@ -166,6 +224,34 @@
         onblur={commit}
       />
     </div>
+    {#if connectionOnly}
+      <div class="row col">
+        <div class="bar-hd">
+          <div class="lbl">
+            <label for="polish-thinking-parameters">{t("自定义思考参数", "自訂思考參數")}</label>
+            <small id="polish-thinking-help">{t("为当前地址和模型指定 JSON 参数。留空或填写 {} 会自动选择思考参数。", "為目前的網址和模型指定 JSON 參數。留空或填入 {} 可自動選擇思考參數。")}</small>
+          </div>
+          <button type="button" class="btn smbtn" disabled={savingParameters || busy || !parametersDirty || !polishProfile.baseUrl || !polishProfile.model} onclick={savePolishParameters}>{savingParameters ? t("保存中…", "儲存中…") : t("保存参数", "儲存參數")}</button>
+        </div>
+        <textarea
+          id="polish-thinking-parameters"
+          class="ta"
+          rows="3"
+          spellcheck="false"
+          placeholder={'{"reasoning_effort":"none"}'}
+          value={polishParameters}
+          oninput={(event) => {
+            polishDrafts[polishProfileKey] = event.currentTarget.value;
+            testResult = null;
+          }}
+          aria-invalid={!!currentParameterError}
+          aria-describedby={currentParameterError ? "polish-thinking-help polish-thinking-error" : "polish-thinking-help"}
+        ></textarea>
+        {#if currentParameterError}
+          <small class="err" id="polish-thinking-error" role="alert">{uiMessage(currentParameterError)}</small>
+        {/if}
+      </div>
+    {/if}
     {#if !connectionOnly}
       <div class="row">
         <div class="lbl">
@@ -308,7 +394,9 @@
     <div class="row">
       <div class="lbl">
         {t("连接测试", "連線測試")}
-        {#if testResult}
+        {#if connectionOnly && parametersDirty}
+          <small>{t("请先保存思考参数，再测试连接。", "請先儲存思考參數，再測試連線。")}</small>
+        {:else if testResult}
           <small class:ok={testResult.ok} class:err={!testResult.ok} class:polish-preview={connectionOnly && testResult.ok}>{testResult.ok ? testedText(testResult.value) : uiMessage(testResult.error)}</small>
         {:else if !ready}
           <small class="err">{t("请先填好地址、API Key 和模型", "請先填寫網址、API Key 和模型")}</small>
@@ -316,7 +404,7 @@
           <small>{connectionOnly ? t("使用内置文本样例测试文字整理", "使用內建文字範例測試智慧文字整理") : t("用内置多渠道分歧示例实测一次 LLM 定稿", "用內建的辨識結果範例測試 LLM 定稿")}</small>
         {/if}
       </div>
-      <button class="btn" disabled={busy || !ready} onclick={testConn}>{busy ? t("测试中…", "測試中…") : t("测试连接", "測試連線")}</button>
+      <button class="btn" disabled={busy || !ready || (connectionOnly && (parametersDirty || savingParameters))} onclick={testConn}>{busy ? t("测试中…", "測試中…") : t("测试连接", "測試連線")}</button>
     </div>
   {/if}
 </div>
