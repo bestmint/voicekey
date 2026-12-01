@@ -31,7 +31,8 @@
   "bundle": {
     "active": true,
     "resources": [
-      "resources/sounds/*"
+      "resources/sounds/*",
+      "resources/OpenCC-LICENSE.txt"
     ],
     "targets": [
       "app",
@@ -48,8 +49,7 @@
     "macOS": {
       "minimumSystemVersion": "13.0",
       "files": {
-        "Resources/zh-TW.lproj/InfoPlist.strings": "resources/zh-TW.lproj/InfoPlist.strings",
-        "Resources/OpenCC-LICENSE.txt": "resources/OpenCC-LICENSE.txt"
+        "Resources/zh-TW.lproj/InfoPlist.strings": "resources/zh-TW.lproj/InfoPlist.strings"
       },
       "infoPlist": "Info.plist",
       "signingIdentity": "-",

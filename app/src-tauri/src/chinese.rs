@@ -87,11 +87,11 @@ impl Converter {
                 vec![
                     Dictionary::load(&[include_str!("chinese/TWPhrasesRev.txt")]),
                     Dictionary::load(&[include_str!("chinese/TWVariantsRevPhrases.txt")]),
-                    Dictionary::load(&[include_str!("chinese/TWVariantsRev.txt")]),
+                    Dictionary::load(&[include_str!("../../../crates/core/data/opencc/TWVariantsRev.txt")]),
                 ],
                 vec![
                     Dictionary::load(&[include_str!("chinese/TSPhrases.txt")]),
-                    Dictionary::load(&[include_str!("chinese/TSCharacters.txt")]),
+                    Dictionary::load(&[include_str!("../../../crates/core/data/opencc/TSCharacters.txt")]),
                 ],
             ],
             segmentation_stage: 1,

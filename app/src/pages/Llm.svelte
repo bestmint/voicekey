@@ -81,8 +81,9 @@
 
   function testedText({ text, ms, model, usage }: LlmTested) {
     const tokenUsage = usage ? ` · ${usage.totalTokens} tokens` : "";
-    const details = `${text}（${ms}ms · ${model}${tokenUsage}）`;
-    if (connectionOnly) return t(`整理结果：${details}`, `整理結果 · ${details}`);
+    const timing = `（${ms}ms · ${model}${tokenUsage}）`;
+    if (connectionOnly) return t(`整理结果\n${text}\n${timing}`, `整理結果\n${text}\n${timing}`);
+    const details = `${text}${timing}`;
     return t(`定稿：${details}`, `定稿 · ${details}`);
   }
 
@@ -308,7 +309,7 @@
       <div class="lbl">
         {t("连接测试", "連線測試")}
         {#if testResult}
-          <small class:ok={testResult.ok} class:err={!testResult.ok}>{testResult.ok ? testedText(testResult.value) : uiMessage(testResult.error)}</small>
+          <small class:ok={testResult.ok} class:err={!testResult.ok} class:polish-preview={connectionOnly && testResult.ok}>{testResult.ok ? testedText(testResult.value) : uiMessage(testResult.error)}</small>
         {:else if !ready}
           <small class="err">{t("请先填好地址、API Key 和模型", "請先填寫網址、API Key 和模型")}</small>
         {:else}
@@ -346,5 +347,6 @@
     padding: 6px 8px; border-radius: 6px; background: var(--card); border: 1px solid var(--line);
   }
   .ok { color: var(--ok, #2ea043); }
+  .polish-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
   .err { color: var(--err); }
 </style>

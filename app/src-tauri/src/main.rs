@@ -332,7 +332,7 @@ async fn llm_test(config: voicekey_core::llm::Config) -> Result<voicekey_core::l
 
 #[tauri::command]
 async fn text_polish_test(mut config: voicekey_core::llm::Config) -> Result<voicekey_core::llm::Tested, String> {
-    const SAMPLE: &str = "嗯，明天下午三點開會。那個，先確認預算，然後，然後再討論上線日期。";
+    const SAMPLE: &str = "嗯，明天下午兩點，不對，三點開會。議程有兩項，第一項確認預算，第二項討論上線日期。";
     config.sanitize();
     let started = std::time::Instant::now();
     let text = voicekey_core::llm::polish(&config, SAMPLE).await.map_err(|e| format!("{e:#}"))?;
