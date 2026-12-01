@@ -48,12 +48,15 @@
 <div class="group">
   <div class="row">
     <div class="lbl">VoiceKey {info.version}<small>{info.platform === "mac" ? "macOS" : "Windows"} · {info.arch}
-      {#if u.state === "available"} · {t(`新版本 v${u.version} 可用`, `有新版本 v${u.version} 可用`)}{:else if u.state === "latest"} · 已是最新版本{:else if u.state === "error"} · {t("更新失败：", "更新失敗：")}{uiMessage(u.error ?? "")}{/if}</small></div>
+      {#if u.state === "disabled"} · {t("更新功能已暂停", "更新功能暫停")}
+      {:else if u.state === "available"} · {t(`新版本 v${u.version} 可用`, `有新版本 v${u.version} 可用`)}
+      {:else if u.state === "latest"} · 已是最新版本
+      {:else if u.state === "error"} · {t("更新失败：", "更新失敗：")}{uiMessage(u.error ?? "")}{/if}</small></div>
     {#if u.state === "available"}
       <button class="btn pri" onclick={() => call("update_install")}>{t("更新并重启", "更新並重新啟動")}</button>
     {:else if u.state === "downloading"}
       <button class="btn" disabled>{t("下载中", "下載中")} {u.progress ?? 0}%</button>
-    {:else}
+    {:else if u.state !== "disabled"}
       <button class="btn" disabled={u.state === "checking"} onclick={() => call("update_check")}>{u.state === "checking" ? t("检查中…", "檢查中…") : t("检查更新", "檢查更新")}</button>
     {/if}
   </div>

@@ -7,7 +7,19 @@ use tauri_plugin_updater::UpdaterExt;
 
 static STATE: LazyLock<Mutex<Value>> = LazyLock::new(|| Mutex::new(json!({ "state": "idle" })));
 
-pub fn status() -> Value {
+/// A release must supply its own signed update feed before the updater starts.
+pub fn configured(config: &tauri::Config) -> bool {
+    config.plugins.0.get("updater").is_some_and(|updater| {
+        let nonempty = |value: &Value| value.as_str().is_some_and(|text| !text.trim().is_empty());
+        nonempty(&updater["pubkey"])
+            && updater["endpoints"].as_array().is_some_and(|urls| !urls.is_empty() && urls.iter().all(nonempty))
+    })
+}
+
+pub fn status<R: Runtime>(app: &AppHandle<R>) -> Value {
+    if !configured(app.config()) {
+        return json!({ "state": "disabled" });
+    }
     STATE.lock().unwrap().clone()
 }
 
@@ -37,6 +49,9 @@ fn set<R: Runtime>(app: &AppHandle<R>, v: Value) {
 
 /// 启动后延迟检查，之后每 12 小时检查一次；失败静默
 pub fn schedule<R: Runtime>(app: &AppHandle<R>) {
+    if !configured(app.config()) {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(10)).await;
@@ -48,7 +63,7 @@ pub fn schedule<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub fn check<R: Runtime>(app: &AppHandle<R>, manual: bool) {
-    if matches!(state().as_str(), "checking" | "downloading") {
+    if !configured(app.config()) || matches!(state().as_str(), "checking" | "downloading") {
         return;
     }
     let app = app.clone();
@@ -68,7 +83,7 @@ pub fn check<R: Runtime>(app: &AppHandle<R>, manual: bool) {
 
 /// 下载并安装最新版，完成后重启
 pub fn install<R: Runtime>(app: &AppHandle<R>) {
-    if matches!(state().as_str(), "checking" | "downloading") {
+    if !configured(app.config()) || matches!(state().as_str(), "checking" | "downloading") {
         return;
     }
     let app = app.clone();
@@ -98,4 +113,25 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
             Err(e) => set(&app, json!({ "state": "error", "error": e.to_string() })),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn updater_requires_both_feed_and_signing_key() {
+        let mut config = tauri::Config::default();
+        assert!(!configured(&config));
+        for (updater, expected) in [
+            (json!({ "pubkey": "", "endpoints": [] }), false),
+            (json!({ "pubkey": "release-key", "endpoints": [] }), false),
+            (json!({ "pubkey": "", "endpoints": ["https://example.com/latest.json"] }), false),
+            (json!({ "pubkey": "release-key", "endpoints": ["  "] }), false),
+            (json!({ "pubkey": "release-key", "endpoints": ["https://example.com/latest.json"] }), true),
+        ] {
+            config.plugins.0.insert("updater".into(), updater);
+            assert_eq!(configured(&config), expected);
+        }
+    }
 }

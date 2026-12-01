@@ -56,7 +56,7 @@ export interface HistoryEntry { text: string; ts: number; channel: Channel; deli
 export interface HistoryView { items: HistoryEntry[]; sel: number; enabled: boolean }
 export interface OfflineStatus { state: "missing" | "downloading" | "ready" | "failed"; progress?: number; error?: string }
 export interface Perms { accessibility: boolean; mic: "granted" | "denied" | "undetermined" }
-export interface UpdateStatus { state: "idle" | "checking" | "latest" | "available" | "downloading" | "error"; version?: string; progress?: number; error?: string }
+export interface UpdateStatus { state: "disabled" | "idle" | "checking" | "latest" | "available" | "downloading" | "error"; version?: string; progress?: number; error?: string }
 export interface AppInfo {
   settings: Settings; platform: "mac" | "win"; arch: string; version: string;
   holdKeys: { id: string; name: string }[]; channels: Channel[];

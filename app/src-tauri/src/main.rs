@@ -148,7 +148,7 @@ fn get_state(app: AppHandle) -> serde_json::Value {
         "models": { "offline": offline::status(), "wetypeoffline": wtoffline::status() },
         "accounts": login::status(),
         "perms": perms(),
-        "update": update::status(),
+        "update": update::status(&app),
     })
 }
 
@@ -364,10 +364,16 @@ fn main() {
     }
     let settings = Settings::load();
     let first_run = !settings.onboarded;
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| ui::show_settings(app)))
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None));
+    let builder = if update::configured(context.config()) {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        builder
+    };
+    builder
         .invoke_handler(tauri::generate_handler![
             get_state, set_settings, perm_status, perm_action, microphones, record_shortcut,
             pick_ready, pick_expand, pick_choose, pick_choose_final, pick_key, pick_resize, compare_toggle, meter, open_url, model_download,
@@ -414,7 +420,7 @@ fn main() {
                 st.hk.set_recording(false, false);
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to build app")
         .run(|app, e| match e {
             #[cfg(target_os = "macos")]
