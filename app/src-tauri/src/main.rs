@@ -46,16 +46,21 @@ fn apply<R: Runtime>(app: &AppHandle<R>, s: &Settings) {
 }
 
 pub fn update_settings<R: Runtime>(app: &AppHandle<R>, f: impl FnOnce(&mut Settings)) {
-    let s = {
+    let (s, language_changed) = {
         let st = app.state::<AppState>();
         let mut g = st.settings.write().unwrap();
+        let previous_language = g.interface_language;
         f(&mut g);
         g.sanitize();
         g.save();
-        g.clone()
+        (g.clone(), g.interface_language != previous_language)
     };
     history::configure(&s);
     apply(app, &s);
+    if language_changed {
+        ui::refresh_settings_title(app, s.interface_language);
+        login::refresh_titles(app, s.interface_language);
+    }
     download_model(app, s.channel);
     let _ = app.emit("settings", &s);
 }

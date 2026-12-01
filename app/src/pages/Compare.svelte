@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, save } from "../lib/store.svelte";
-  import { call, CH, diffMark, esc, type Row } from "../lib/api";
+  import { call, diffMark, esc, type Row } from "../lib/api";
+  import { t, channelInfo, uiMessage } from "../lib/i18n.svelte";
   import ChIcon from "../lib/ChIcon.svelte";
   import Wave from "../lib/Wave.svelte";
 
@@ -46,7 +47,7 @@
 
 <div class="cmp">
   <div class="hero">
-    <button class="mic" class:on={recording} onclick={toggle} aria-label="开始或结束">
+    <button class="mic" class:on={recording} onclick={toggle} aria-label={t("开始或结束", "開始或結束錄音")}>
       {#if recording}
         <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" /></svg>
       {:else}
@@ -54,8 +55,8 @@
       {/if}
     </button>
     <div class="info">
-      <b>{!m ? "说一句话试试" : recording ? "正在聆听…" : waiting ? "各渠道定稿中…" : "对比完成"}</b>
-      <small>{!m ? "各渠道同时识别，录音不会保存" : recording ? "点击红色按钮结束" : waiting ? "条形长度表示定稿耗时" : best ? `${CH[best.channel].short} 最快，可设为默认` : "可重新录一句"}</small>
+      <b>{!m ? t("说一句话试试", "說一句話試試看") : recording ? t("正在聆听…", "正在聆聽…") : waiting ? t("各渠道定稿中…", "正在等待各服務完成辨識…") : t("对比完成", "比較完成")}</b>
+      <small>{!m ? t("各渠道同时识别，录音不会保存", "各服務會同時辨識，錄音不會儲存") : recording ? t("点击红色按钮结束", "按一下紅色按鈕結束錄音") : waiting ? t("条形长度表示定稿耗时", "長條長度表示完成辨識所需時間") : best ? t(`${channelInfo(best.channel).short} 最快，可设为默认`, `${channelInfo(best.channel).short} 最快，可設為預設服務`) : t("可重新录一句", "可以再錄一句")}</small>
     </div>
     <div class="wave"><Wave level={recording ? app.level : 0} idle={!recording} height={36} /></div>
     <span class="time">{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}</span>
@@ -64,26 +65,26 @@
     {#each rows as r (r.channel)}
       <div class="cc" class:best={r === best} class:dim={m && r.state === "skip"} class:error={r.state === "error"}>
         <div class="cc-hd">
-          <ChIcon ch={r.channel} size="sm" /><b>{CH[r.channel].short}</b>
-          {#if app.s!.channel === r.channel}<span class="badge cur">当前</span>{/if}
+          <ChIcon ch={r.channel} size="sm" /><b>{channelInfo(r.channel).short}</b>
+          {#if app.s!.channel === r.channel}<span class="badge cur">{t("当前", "目前使用")}</span>{/if}
           {#if r === best}<span class="badge fast">最快</span>{/if}
           <span class="chip">
-            {#if r.state === "listen"}<span class="sdot s-listen"></span>聆听
-            {:else if r.state === "wait"}<span class="sdot s-wait"></span>定稿中
-            {:else if r.state === "error"}<span class="sdot s-error"></span>出错{/if}
+            {#if r.state === "listen"}<span class="sdot s-listen"></span>{t("聆听", "聆聽")}
+            {:else if r.state === "wait"}<span class="sdot s-wait"></span>{t("定稿中", "處理中")}
+            {:else if r.state === "error"}<span class="sdot s-error"></span>{t("出错", "發生錯誤")}{/if}
           </span>
         </div>
         <div class="cc-tx">
           {#if !m}<span class="sk" style="width:92%"></span><span class="sk" style="width:64%"></span>
           {:else if r.state === "final"}{@html finals.get(r.channel) ?? esc(r.text)}
-          {:else if r.state === "skip" || r.state === "error"}<span class="muted">{r.text}</span>
+          {:else if r.state === "skip" || r.state === "error"}<span class="muted">{uiMessage(r.text)}</span>
           {:else}{r.text}<span class="cur"></span>{/if}
         </div>
         <div class="cc-ft">
           {#if r.state === "final"}
             <span class="lat"><i style="width:{Math.max(6, ((r.ms ?? 0) / maxMs) * 100)}%"></i></span>
             <span class="t">{((r.ms ?? 0) / 1000).toFixed(2)}s</span>
-            {#if app.s!.channel !== r.channel}<button class="use" onclick={() => save({ channel: r.channel })}>设为默认</button>{/if}
+            {#if app.s!.channel !== r.channel}<button class="use" onclick={() => save({ channel: r.channel })}>{t("设为默认", "設為預設")}</button>{/if}
           {:else if r.state === "wait"}
             <span class="lat"><i class="ind"></i></span>
           {/if}

@@ -1,15 +1,21 @@
 <script lang="ts">
   import { app, save } from "../lib/store.svelte";
   import { call, type JevConfig, type JevTested } from "../lib/api";
+  import { t, uiMessage } from "../lib/i18n.svelte";
 
-  const MODES: [JevConfig["mode"], string][] = [["off", "关闭"], ["official", "官方格式"], ["yce", "自定义格式"]];
+  const modes = $derived([["off", t("关闭", "關閉")], ["official", "官方格式"], ["yce", t("自定义格式", "自訂格式")]] as const);
   // 输入框绑本地草稿，失焦才写回设置
   let d = $state<JevConfig>({ ...app.s!.jev });
-  const THRESHOLDS: [JevConfig["selectionThreshold"], string][] = [["half", "半数"], ["twoThirds", "三分之二（推荐）"], ["all", "全部"]];
+  const thresholds = $derived([["half", t("半数", "半數")], ["twoThirds", t("三分之二（推荐）", "三分之二（建議）")], ["all", "全部"]] as const);
   let waitSeconds = $state<number | undefined>(d.selectionWaitMs / 1000);
-  let waitError = $state("");
+  let waitError = $state(false);
   let busy = $state(false);
-  let result = $state<{ ok: boolean; text: string } | null>(null);
+  let result = $state<{ ok: true; value: JevTested } | { ok: false; error: string } | null>(null);
+
+  function selectedText({ index, text, ms, alias, key }: JevTested) {
+    const details = `${text} · ${ms}ms · ${alias} · ${key}`;
+    return t(`选中第 ${index + 1} 条：${details}`, `已選取第 ${index + 1} 筆 · ${details}`);
+  }
 
   type Row = { addr: string; key: string };
   // pool → 行：跳过空行、# 注释和 core 也会跳过的坏行；alias 丢弃，地址存原文不补全
@@ -55,18 +61,18 @@
   const commitWait = () => {
     if (waitSeconds === undefined || !Number.isFinite(waitSeconds) || waitSeconds < 0.5 || waitSeconds > 5 || !Number.isInteger(waitSeconds * 2)) {
       waitSeconds = d.selectionWaitMs / 1000;
-      waitError = "请输入 0.5～5 秒，步长为 0.5 秒；已恢复上次保存的值";
+      waitError = true;
       return;
     }
     d.selectionWaitMs = Math.round(waitSeconds * 1000);
-    waitError = "";
+    waitError = false;
     commit();
   };
   const resetSelection = () => {
     d.selectionThreshold = "twoThirds";
     d.selectionWaitMs = 2500;
     waitSeconds = 2.5;
-    waitError = "";
+    waitError = false;
     commit();
   };
   const syncPool = () => {
@@ -84,75 +90,75 @@
     busy = true;
     result = null;
     try {
-      const t = await call<JevTested>("jev_test", { config: { ...d } });
-      result = { ok: true, text: `选中第 ${t.index + 1} 条：${t.text} · ${t.ms}ms · ${t.alias} · ${t.key}` };
+      const value = await call<JevTested>("jev_test", { config: { ...d } });
+      result = { ok: true, value };
     } catch (e) {
-      result = { ok: false, text: String(e) };
+      result = { ok: false, error: String(e) };
     } finally {
       busy = false;
     }
   }
 </script>
 
-<h3>智能选择（Jev / OpenAI Decisions）</h3>
+<h3>{t("智能选择（Jev / OpenAI Decisions）", "智慧選擇（Jev / OpenAI Decisions）")}</h3>
 <div class="group">
   <div class="row">
-    <div class="lbl">从多渠道原始转写中挑一条上屏，不改写<small>使用 OpenAI Decisions 时选「官方格式」，并关闭上方的 LLM 融合定稿。只发送候选文字，不发送音频或渠道名；选择失败时由你手选。</small></div>
+    <div class="lbl">{t("从多渠道原始转写中挑一条上屏，不改写", "從各服務的辨識結果中選出一筆並直接採用")}<small>{t("使用 OpenAI Decisions 时选「官方格式」，并关闭上方的 LLM 融合定稿。只发送候选文字，不发送音频或渠道名；选择失败时由你手选。", "使用 OpenAI Decisions 時，請選擇「官方格式」，並關閉上方的 LLM 整合定稿。只會傳送候選文字。自動選擇失敗時，可以手動選取。")}</small></div>
     <div class="segc">
-      {#each MODES as [k, v]}<button class:on={d.mode === k} onclick={() => setMode(k)}>{v}</button>{/each}
+      {#each modes as [k, v]}<button class:on={d.mode === k} onclick={() => setMode(k)}>{v}</button>{/each}
     </div>
   </div>
   {#if d.mode === "official"}
     <div class="row">
-      <div class="lbl">API Key{#if !hasKey}<small class="err">请先填写 API Key，否则不会触发</small>{/if}</div>
+      <div class="lbl">API Key{#if !hasKey}<small class="err">{t("请先填写 API Key，否则不会触发", "請先填寫 API Key，才能使用智慧選擇")}</small>{/if}</div>
       <input class="in" type="password" autocomplete="off" spellcheck="false" aria-label="API Key" placeholder="apikey_xxx" bind:value={d.key} onblur={commit} />
     </div>
     <div class="row">
-      <div class="lbl">端点<small>Jev 留空使用默认端点；使用 OpenAI Key 时请填写 https://api.openai.com/v1/decisions</small></div>
-      <input class="in" type="text" spellcheck="false" aria-label="端点" placeholder="https://api.typesafe.ai" bind:value={d.endpoint} onblur={commit} />
+      <div class="lbl">{t("端点", "端點")}<small>{t("Jev 留空使用默认端点；使用 OpenAI Key 时请填写 https://api.openai.com/v1/decisions", "留空會使用 Jev 的預設端點。使用 OpenAI Key 時，請填寫 https://api.openai.com/v1/decisions")}</small></div>
+      <input class="in" type="text" spellcheck="false" aria-label={t("端点", "端點")} placeholder="https://api.typesafe.ai" bind:value={d.endpoint} onblur={commit} />
     </div>
     <div class="row">
-      <div class="lbl">模型<small>留空时，OpenAI Decisions 使用 gpt-6-luna，Jev 使用 jev-latest</small></div>
+      <div class="lbl">模型<small>{t("留空时，OpenAI Decisions 使用 gpt-6-luna，Jev 使用 jev-latest", "留空時，OpenAI Decisions 會使用 gpt-6-luna，Jev 會使用 jev-latest")}</small></div>
       <input class="in" type="text" spellcheck="false" aria-label="模型" placeholder="jev-latest" bind:value={d.model} onblur={commit} />
     </div>
   {:else if d.mode === "yce"}
     <div class="row col">
       {#each rows as r, i}
         <div class="pair">
-          <input class="in" type="text" spellcheck="false" aria-label="地址" placeholder="https://api.typesafe.ai（可留空）" bind:value={r.addr} onblur={syncPool} />
-          <input class="in" type="password" autocomplete="off" spellcheck="false" aria-label="密钥" placeholder="密钥" bind:value={r.key} onblur={syncPool} />
-          <button class="btn" onclick={() => { rows.splice(i, 1); if (!rows.length) rows.push(blank()); syncPool(); }}>删除</button>
+          <input class="in" type="text" spellcheck="false" aria-label={t("地址", "網址")} placeholder="https://api.typesafe.ai（可留空）" bind:value={r.addr} onblur={syncPool} />
+          <input class="in" type="password" autocomplete="off" spellcheck="false" aria-label={t("密钥", "金鑰")} placeholder={t("密钥", "金鑰")} bind:value={r.key} onblur={syncPool} />
+          <button class="btn" onclick={() => { rows.splice(i, 1); if (!rows.length) rows.push(blank()); syncPool(); }}>{t("删除", "刪除")}</button>
         </div>
       {/each}
-      <button class="btn" onclick={() => rows.push(blank())}>添加一组</button>
-      <small>从上到下依次尝试，一组用不了自动换下一组；地址可留空（用官方端点），只填域名会自动补全为 …/v1/systemone，OpenAI 官方 /v1/decisions 使用 OpenAI 协议，其他 /decisions 保留 Jev 协议</small>
-      {#if !hasPool}<small class="err">至少填一组密钥，否则不会触发</small>{/if}
+      <button class="btn" onclick={() => rows.push(blank())}>{t("添加一组", "新增一組")}</button>
+      <small>{t("从上到下依次尝试，一组用不了自动换下一组；地址可留空（用官方端点），只填域名会自动补全为 …/v1/systemone，OpenAI 官方 /v1/decisions 使用 OpenAI 协议，其他 /decisions 保留 Jev 协议", "依序嘗試每一組，失敗時會自動切換到下一組。網址留空會使用官方端點，只填網域會自動加上 /v1/systemone。OpenAI 官方的 /v1/decisions 端點使用 OpenAI 通訊協定，其餘 /decisions 端點使用 Jev 通訊協定。")}</small>
+      {#if !hasPool}<small class="err">{t("至少填一组密钥，否则不会触发", "請填寫至少一組金鑰，才能使用智慧選擇")}</small>{/if}
     </div>
   {/if}
   {#if d.mode !== "off"}
     <details class="selection">
-      <summary>选择时机 <span>{THRESHOLDS.find(([value]) => value === d.selectionThreshold)?.[1]} · {d.selectionWaitMs / 1000} 秒</span></summary>
+      <summary>{t("选择时机", "選擇時機")} <span>{thresholds.find(([value]) => value === d.selectionThreshold)?.[1]} · {d.selectionWaitMs / 1000} 秒</span></summary>
       <div class="row">
-        <label class="lbl" for="jev-threshold">提前评选门槛<small>参与渠道中达到该比例定稿，即开始选择；按渠道数向上取整</small></label>
+        <label class="lbl" for="jev-threshold">{t("提前评选门槛", "提前選擇門檻")}<small>{t("参与渠道中达到该比例定稿，即开始选择；按渠道数向上取整", "完成辨識的服務達到指定比例時即開始選擇。所需服務數會無條件進位。")}</small></label>
         <select id="jev-threshold" class="in" bind:value={d.selectionThreshold} onchange={commit}>
-          {#each THRESHOLDS as [value, label]}<option {value}>{label}</option>{/each}
+          {#each thresholds as [value, label]}<option {value}>{label}</option>{/each}
         </select>
       </div>
       <div class="row">
-        <label class="lbl" for="jev-wait">候选补齐等待时间<small>未达到门槛时，从停录后首条可用定稿起最多再等多久</small></label>
+        <label class="lbl" for="jev-wait">{t("候选补齐等待时间", "等待其他候選結果的時間上限")}<small>{t("未达到门槛时，从停录后首条可用定稿起最多再等多久", "若尚未達到門檻，從錄音結束後第一筆可用結果出現時起算。")}</small></label>
         <div class="wait-input"><input id="jev-wait" class="in" type="number" min="0.5" max="5" step="0.5" bind:value={waitSeconds} onblur={commitWait} onkeydown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} aria-describedby="jev-wait-hint" /><span>秒</span></div>
       </div>
       <div class="selection-note" id="jev-wait-hint">
-        {#if waitError}<p class="err" role="alert">{waitError}</p>{/if}
-        <p>范围 0.5～5 秒。所有渠道提前结束时立即选择；门槛选“全部”仍受此等待上限限制。没有定稿时保留识别超时兜底，等待时间不包含 Jev 请求耗时。</p>
-        <div class="selection-footer"><span>下一次录音生效（含续录）；用户手选始终优先。</span><button class="btn" onclick={resetSelection}>恢复默认</button></div>
+        {#if waitError}<p class="err" role="alert">{t("请输入 0.5～5 秒，步长为 0.5 秒；已恢复上次保存的值", "請輸入 0.5 到 5 秒之間的數值，以 0.5 秒為一個單位。已恢復上次儲存的值。")}</p>{/if}
+        <p>{t("范围 0.5～5 秒。所有渠道提前结束时立即选择；门槛选“全部”仍受此等待上限限制。没有定稿时保留识别超时兜底，等待时间不包含 Jev 请求耗时。", "可設定 0.5 到 5 秒。所有服務提前完成時會立即選擇。門檻設為「全部」時，仍會套用這個時間上限。若沒有任何最終辨識結果，會沿用辨識逾時機制。Jev 的處理時間另計。")}</p>
+        <div class="selection-footer"><span>{t("下一次录音生效（含续录）；用户手选始终优先。", "下次錄音或繼續錄音時生效。手動選取的結果優先。")}</span><button class="btn" onclick={resetSelection}>{t("恢复默认", "恢復預設")}</button></div>
       </div>
     </details>
     <div class="row">
       <div class="lbl">
-        {#if result}<small class={result.ok ? "ok" : "err"}>{result.text}</small>{:else}<small>用两条示例转写真发一次请求，验证配置</small>{/if}
+        {#if result}<small class={result.ok ? "ok" : "err"}>{result.ok ? selectedText(result.value) : uiMessage(result.error)}</small>{:else}<small>{t("用两条示例转写真发一次请求，验证配置", "傳送兩筆範例辨識結果，驗證設定是否可用")}</small>{/if}
       </div>
-      <button class="btn" disabled={busy} onclick={test}>{busy ? "测试中…" : "测试"}</button>
+      <button class="btn" disabled={busy} onclick={test}>{busy ? t("测试中…", "測試中…") : t("测试", "測試")}</button>
     </div>
   {/if}
 </div>

@@ -47,6 +47,9 @@
     ],
     "macOS": {
       "minimumSystemVersion": "13.0",
+      "files": {
+        "Resources/zh-TW.lproj/InfoPlist.strings": "resources/zh-TW.lproj/InfoPlist.strings"
+      },
       "infoPlist": "Info.plist",
       "signingIdentity": "-",
       "hardenedRuntime": false

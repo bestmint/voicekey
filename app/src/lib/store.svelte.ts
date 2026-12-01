@@ -1,4 +1,5 @@
 import { call, on, applyLook, type AppInfo, type Settings, type Perms, type Model, type OfflineStatus, type Channel, type UpdateStatus } from "./api";
+import { setInterfaceLanguage } from "./i18n.svelte";
 
 export const app = $state({
   info: null as AppInfo | null,
@@ -22,6 +23,7 @@ export function setRecordingId(id: number) {
 export function save(patch: Partial<Settings>) {
   if (!app.s) return;
   app.s = { ...app.s, ...patch };
+  if (patch.interfaceLanguage) setInterfaceLanguage(patch.interfaceLanguage);
   call("set_settings", { settings: app.s });
 }
 
@@ -41,6 +43,7 @@ export async function init() {
   const info = await call<AppInfo>("get_state");
   app.info = info;
   app.s = info.settings;
+  setInterfaceLanguage(info.settings.interfaceLanguage);
   app.perms = info.perms;
   app.models = info.models;
   app.accounts = info.accounts;
@@ -50,6 +53,7 @@ export async function init() {
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", look);
   on<Settings>("settings", (s) => {
     app.s = s;
+    setInterfaceLanguage(s.interfaceLanguage);
     look();
   });
   on<number>("level", (v) => (app.level = v));

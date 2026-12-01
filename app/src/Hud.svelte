@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { call, on, applyLook, type AppInfo, type Channel } from "./lib/api";
+  import { call, on, applyLook, type AppInfo, type Channel, type Settings } from "./lib/api";
+  import { setInterfaceLanguage, t, uiMessage } from "./lib/i18n.svelte";
   import ChIcon from "./lib/ChIcon.svelte";
   import Wave from "./lib/Wave.svelte";
 
@@ -8,11 +9,20 @@
   let level = $state(0);
 
   onMount(() => {
-    call<AppInfo>("get_state").then((i) => applyLook(i.platform, "dark"));
+    let latestSettings: Settings | undefined;
+    const settingsListener = on<Settings>("settings", (s) => {
+      latestSettings = s;
+      setInterfaceLanguage(s.interfaceLanguage);
+    });
     const un = [
       on<{ state: string; text?: string; channel?: Channel }>("hud", (p) => (st = { ...st, text: "", ...p })),
       on<number>("level", (v) => (level = v)),
+      settingsListener,
     ];
+    void settingsListener.then(() => call<AppInfo>("get_state")).then((i) => {
+      applyLook(i.platform, "dark");
+      setInterfaceLanguage((latestSettings ?? i.settings).interfaceLanguage);
+    });
     return () => un.forEach((p) => p.then((f) => f()));
   });
 </script>
@@ -28,9 +38,9 @@
       <div class="wave"><Wave {level} height={30} /></div>
     {/if}
     {#if st.text}
-      <div class="live"><span>{st.text}</span></div>
+      <div class="live"><span>{st.state === "info" || st.state === "error" ? uiMessage(st.text) : st.text}</span></div>
     {:else if st.state === "wait"}
-      <div class="hint">识别中…</div>
+      <div class="hint">{t("识别中…", "辨識中…")}</div>
     {/if}
     {#if st.state === "wait"}<span class="spin"></span>{/if}
   </div>

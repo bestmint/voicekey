@@ -1,35 +1,40 @@
 <script lang="ts">
   import { app, save } from "../lib/store.svelte";
+  import { t } from "../lib/i18n.svelte";
   const s = $derived(app.s!);
   const all = $derived(s.channel === "all");
-  const panelModes = [["remember", "记住上次"], ["collapsed", "默认收起"], ["expanded", "默认展开"]] as const;
+  const panelModes = $derived([
+    ["remember", t("记住上次", "記住上次")],
+    ["collapsed", t("默认收起", "預設收合")],
+    ["expanded", t("默认展开", "預設展開")],
+  ] as const);
 </script>
 
-<h2>输出</h2>
-<div class="sub">识别结果如何进入输入框。</div>
+<h2>{t("输出", "輸出")}</h2>
+<div class="sub">{t("识别结果如何进入输入框。", "設定辨識結果的輸入方式。")}</div>
 <div class="group">
   <div class="row">
-    <div class="lbl">边说边上屏<small>{all ? "「多渠道」模式下需先挑选结果，此项不可用" : "识别中的文字实时打到光标处，结束后按定稿修正；关闭后改为结束时一次性粘贴"}</small></div>
-    <button class="sw" class:on={s.streaming} disabled={all} onclick={() => save({ streaming: !s.streaming })} aria-label="边说边上屏"></button>
+    <div class="lbl">{t("边说边上屏", "邊說邊輸入")}<small>{all ? t("「多渠道」模式下需先挑选结果，此项不可用", "多服務辨識需先選擇候選文字，因此無法使用這項功能") : t("识别中的文字实时打到光标处，结束后按定稿修正；关闭后改为结束时一次性粘贴", "辨識中的文字會即時輸入到游標位置，結束後依最終結果修正。關閉時，會在辨識結束後一次貼上文字。")}</small></div>
+    <button class="sw" class:on={s.streaming} disabled={all} onclick={() => save({ streaming: !s.streaming })} aria-label={t("边说边上屏", "邊說邊輸入")}></button>
   </div>
   <div class="row">
-    <div class="lbl">胶囊显示实时文字<small>在屏幕底部胶囊中预览识别内容</small></div>
-    <button class="sw" class:on={s.liveText} onclick={() => save({ liveText: !s.liveText })} aria-label="胶囊显示实时文字"></button>
+    <div class="lbl">{t("胶囊显示实时文字", "浮窗顯示即時文字")}<small>{t("在屏幕底部胶囊中预览识别内容", "在螢幕底部的浮窗預覽辨識內容")}</small></div>
+    <button class="sw" class:on={s.liveText} onclick={() => save({ liveText: !s.liveText })} aria-label={t("胶囊显示实时文字", "浮窗顯示即時文字")}></button>
   </div>
   <div class="row">
-    <div class="lbl">多渠道候选窗<small>{s.pickPanelStart === "remember" ? "首次展开，以后按最后一次手动收展的状态打开。" : s.pickPanelStart === "expanded" ? "每次新录音先显示候选列表。" : "每次新录音先显示小胶囊。"}录音中仍可随时切换，出结果待选择时自动展开。</small></div>
-    <div class="segc" role="group" aria-label="多渠道候选窗开始方式">
+    <div class="lbl">{t("多渠道候选窗", "多服務辨識候選視窗")}<small>{s.pickPanelStart === "remember" ? t("首次展开，以后按最后一次手动收展的状态打开。", "初次使用時展開，之後沿用上次手動調整的狀態。") : s.pickPanelStart === "expanded" ? t("每次新录音先显示候选列表。", "每次開始錄音時，先顯示候選清單。") : t("每次新录音先显示小胶囊。", "每次開始錄音時，先顯示收合的浮窗。")} {t("录音中仍可随时切换，出结果待选择时自动展开。", "錄音中可隨時切換。有候選文字可選時，視窗會自動展開。")}</small></div>
+    <div class="segc" role="group" aria-label={t("多渠道候选窗开始方式", "候選視窗初始顯示方式")}>
       {#each panelModes as [mode, label]}
         <button type="button" class:on={s.pickPanelStart === mode} aria-pressed={s.pickPanelStart === mode} onclick={() => save({ pickPanelStart: mode })}>{label}</button>
       {/each}
     </div>
   </div>
   <div class="row">
-    <div class="lbl">去除标点<small>上屏前删掉逗号、句号等标点；小数点、千分位、时间和网址中的符号保留</small></div>
-    <button class="sw" class:on={s.stripPunctuation} onclick={() => save({ stripPunctuation: !s.stripPunctuation })} aria-label="去除标点"></button>
+    <div class="lbl">{t("去除标点", "移除標點符號")}<small>{t("上屏前删掉逗号、句号等标点；小数点、千分位、时间和网址中的符号保留", "輸入前移除逗號、句號等標點，保留小數點、千分位符號，以及時間和網址裡的符號。")}</small></div>
+    <button class="sw" class:on={s.stripPunctuation} onclick={() => save({ stripPunctuation: !s.stripPunctuation })} aria-label={t("去除标点", "移除標點符號")}></button>
   </div>
   <div class="row">
-    <div class="lbl">无输入位置时也强制上屏<small>开启后即使识别不到输入框也会直接粘贴，可能贴到错误位置，默认关闭</small></div>
-    <button class="sw" class:on={s.forcePasteWithoutTarget} onclick={() => save({ forcePasteWithoutTarget: !s.forcePasteWithoutTarget })} aria-label="无输入位置时也强制上屏"></button>
+    <div class="lbl">{t("无输入位置时也强制上屏", "找不到輸入位置時仍強制貼上")}<small>{t("开启后即使识别不到输入框也会直接粘贴，可能贴到错误位置，默认关闭", "開啟後，即使偵測不到輸入欄位也會直接貼上文字，可能貼到錯誤位置。預設關閉。")}</small></div>
+    <button class="sw" class:on={s.forcePasteWithoutTarget} onclick={() => save({ forcePasteWithoutTarget: !s.forcePasteWithoutTarget })} aria-label={t("无输入位置时也强制上屏", "找不到輸入位置時仍強制貼上")}></button>
   </div>
 </div>

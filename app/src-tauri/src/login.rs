@@ -1,13 +1,31 @@
 //! 需要登录的渠道：手动粘贴，或在内置网页窗口登录后自动读取登录 Cookie，校验通过才保存
-use crate::settings::Channel;
+use crate::settings::{Channel, InterfaceLanguage};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tauri::webview::Cookie;
-use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindowBuilder};
 use voicekey_core::account::Login;
 
 fn login(ch: Channel) -> Result<&'static Login, String> {
     ch.login().ok_or_else(|| "该渠道不需要登录".into())
+}
+
+fn title(ch: Channel, language: InterfaceLanguage) -> String {
+    format!(
+        "{}{}{}",
+        language.text("登录", "登入"),
+        crate::ui::channel_title(ch, language),
+        language.text("（完成后自动关闭）", "（完成後自動關閉）"),
+    )
+}
+
+pub fn refresh_titles<R: Runtime>(app: &AppHandle<R>, language: InterfaceLanguage) {
+    for ch in Channel::engines() {
+        let Some(login) = ch.login() else { continue };
+        if let Some(w) = app.get_webview_window(&format!("login-{}", login.id)) {
+            let _ = w.set_title(&title(ch, language));
+        }
+    }
 }
 
 /// 网页 Cookie 是否属于登录域或其子域（domain() 已去掉开头的点）
@@ -50,8 +68,9 @@ pub fn open(app: &AppHandle, ch: Channel) -> Result<(), String> {
         let _ = w.set_focus();
         return Ok(());
     }
+    let language = app.state::<crate::AppState>().settings.read().unwrap().interface_language;
     let w = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(Url::parse(login.page).map_err(|e| e.to_string())?))
-        .title(format!("登录{}（完成后自动关闭）", ch.title()))
+        .title(title(ch, language))
         .inner_size(480.0, 720.0)
         .center()
         .build()

@@ -128,6 +128,29 @@ pub enum PickPanelStart {
     Remember,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InterfaceLanguage {
+    #[serde(rename = "zh-CN")]
+    SimplifiedChinese,
+    #[serde(rename = "zh-TW")]
+    TraditionalChinese,
+}
+
+impl Default for InterfaceLanguage {
+    fn default() -> Self {
+        if cfg!(target_os = "macos") { Self::TraditionalChinese } else { Self::SimplifiedChinese }
+    }
+}
+
+impl InterfaceLanguage {
+    pub fn text<'a>(self, simplified: &'a str, traditional: &'a str) -> &'a str {
+        match self {
+            Self::SimplifiedChinese => simplified,
+            Self::TraditionalChinese => traditional,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -163,6 +186,7 @@ pub struct Settings {
     pub sound_error: String,
     pub autostart: bool,
     pub theme: String,
+    pub interface_language: InterfaceLanguage,
     /// 真正进入聆听后按相对比例压低系统输出；默认关闭，升级用户不会被突然改变系统声音。
     pub lower_system_volume: bool,
     /// 录音时相对原始系统音量降低的百分比；持久化为 settings.json 的 lowerSystemVolumePercent。
@@ -205,6 +229,7 @@ impl Default for Settings {
             sound_error: crate::sound::DEFAULT_ERROR.into(),
             autostart: false,
             theme: "system".into(),
+            interface_language: InterfaceLanguage::default(),
             lower_system_volume: false,
             lower_system_volume_percent: LOWER_SYSTEM_VOLUME_PERCENT_DEFAULT,
             onboarded: false,
@@ -314,6 +339,15 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_settings_use_the_platform_interface_language() {
+        let old: Settings = serde_json::from_str(r#"{"channel":"all","silenceStop":false}"#).unwrap();
+        let expected = if cfg!(target_os = "macos") { "zh-TW" } else { "zh-CN" };
+        assert_eq!(serde_json::to_value(&old).unwrap()["interfaceLanguage"], expected);
+        assert_eq!(old.channel, Channel::All);
+        assert!(!old.silence_stop);
+    }
 
     #[test]
     fn new_and_upgraded_installs_start_expanded() {

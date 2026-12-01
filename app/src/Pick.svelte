@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { call, on, applyLook, diffMark, esc, CH, type AppInfo, type PickModel, type Settings } from "./lib/api";
+  import { call, on, applyLook, diffMark, esc, type AppInfo, type PickModel, type Settings } from "./lib/api";
+  import { channelInfo, locale, setInterfaceLanguage, t, uiMessage } from "./lib/i18n.svelte";
   import ChIcon from "./lib/ChIcon.svelte";
   import Wave from "./lib/Wave.svelte";
 
@@ -18,11 +19,22 @@
   const waiting = $derived(model.rows.filter((r) => r.state === "wait" || r.state === "listen").length);
   const done = $derived(model.rows.filter((r) => r.state === "final").length);
   const participating = $derived(model.rows.filter((r) => r.state !== "skip").length);
-  const phase = $derived(!model.rows.length ? "准备中" : model.recording ? "录音中" :
-    model.jev === "busy" ? "评选中" : model.finalized?.state === "busy" ? "定稿中" :
-    model.jev === "failed" || model.finalized?.state === "failed" ? (done ? "待选择" : "无结果") :
-    waiting ? "识别中" : done ? "待选择" : "无结果");
-  const detail = $derived(phase === "待选择" ? "点开选择" : phase === "无结果" ? "点开查看" : `${participating} 路`);
+  const phase = $derived(!model.rows.length ? "preparing" : model.recording ? "recording" :
+    model.jev === "busy" ? "selecting" : model.finalized?.state === "busy" ? "finalizing" :
+    model.jev === "failed" || model.finalized?.state === "failed" ? (done ? "choice" : "empty") :
+    waiting ? "recognizing" : done ? "choice" : "empty");
+  const phases = {
+    preparing: ["准备中", "準備中"],
+    recording: ["录音中", "錄音中"],
+    selecting: ["评选中", "評選中"],
+    finalizing: ["定稿中", "定稿中"],
+    choice: ["待选择", "待選擇"],
+    empty: ["无结果", "無結果"],
+    recognizing: ["识别中", "辨識中"],
+  } as const;
+  const phaseLabel = $derived(t(...phases[phase]));
+  const serviceCount = $derived(t(`${participating} 路`, `${participating} 個服務`));
+  const detail = $derived(phase === "choice" ? t("点开选择", "點選展開") : phase === "empty" ? t("点开查看", "點選查看") : serviceCount);
   // 路数越多单条越矮，长文本在条目内滚动，避免把后面的候选顶出屏幕
   const count = $derived(model.history ? model.history.items.length : model.rows.length);
   const lines = $derived(count <= 2 ? 8 : count === 3 ? 5 : 4);
@@ -52,9 +64,9 @@
 
   function relTime(ts: number) {
     const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-    if (sec < 60) return "刚刚";
-    if (sec < 3600) return `${Math.floor(sec / 60)} 分钟前`;
-    return new Date(ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+    if (sec < 60) return t("刚刚", "剛剛");
+    if (sec < 3600) return `${Math.floor(sec / 60)} ${t("分钟前", "分鐘前")}`;
+    return new Date(ts).toLocaleTimeString(platform === "mac" ? locale() : undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
   }
 
   async function report() {
@@ -84,10 +96,6 @@
   }
 
   onMount(() => {
-    call<AppInfo>("get_state").then((i) => {
-      platform = i.platform;
-      applyLook(i.platform, i.settings.theme);
-    });
     // 面板仅在安全输入开启时取得焦点，此时由这里接收选择按键
     const onKey = (e: KeyboardEvent) => {
       if (!model.expanded || e.repeat || e.metaKey || e.ctrlKey || e.altKey || (e.key === "Tab" && e.shiftKey)) return;
@@ -98,16 +106,31 @@
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", report);
     let mounted = true;
+    let latestSettings: Settings | undefined;
+    const applySettings = (s: Settings) => {
+      applyLook(platform, s.theme);
+      setInterfaceLanguage(s.interfaceLanguage);
+      void report();
+    };
+    const settingsListener = on<Settings>("settings", (s) => {
+      latestSettings = s;
+      applySettings(s);
+    });
     const un = [
       on<PickModel>("pick", receive),
       on<number>("pick-hidden", (session) => receive(empty(session))),
       on<number>("level", (v) => (level = v)),
-      on<Settings>("settings", (s) => applyLook(platform, s.theme)),
+      settingsListener,
       on<number>("pick-shake", (i) => {
         shake = -1;
         tick().then(() => (shake = i));
       }),
     ];
+    void settingsListener.then(() => call<AppInfo>("get_state")).then((i) => {
+      if (!mounted) return;
+      platform = i.platform;
+      applySettings(latestSettings ?? i.settings);
+    });
     void Promise.all(un).then(() => { if (mounted) return call("pick_ready"); });
     return () => {
       mounted = false;
@@ -119,16 +142,16 @@
 </script>
 
 {#snippet foldButton()}
-  <button type="button" class="fold" data-fold aria-label="收起候选" aria-expanded="true" onclick={() => expand(false)}>
-    收起<svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12"><path d="m3 7.5 3-3 3 3" /></svg>
+  <button type="button" class="fold" data-fold aria-label={t("收起候选", "收合候選文字")} aria-expanded="true" onclick={() => expand(false)}>
+    {t("收起", "收合")}<svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12"><path d="m3 7.5 3-3 3 3" /></svg>
   </button>
 {/snippet}
 
 {#if !model.expanded}
-  <button type="button" class="chip" class:listening={model.recording} class:attention={phase === "待选择" || phase === "无结果"}
-    aria-label={`展开候选：${phase}，${participating} 路`} aria-expanded="false" title="展开候选，不停止录音"
+  <button type="button" class="chip" class:listening={model.recording} class:attention={phase === "choice" || phase === "empty"}
+    aria-label={`${t("展开候选：", "展開候選文字，")}${phaseLabel}，${serviceCount}`} aria-expanded="false" title={t("展开候选，不停止录音", "展開候選文字，錄音會繼續")}
     disabled={!model.rows.length} onclick={() => expand(true)}>
-    <span class="signal" aria-hidden="true"></span><b>{phase}</b><span class="detail">{detail}</span>
+    <span class="signal" aria-hidden="true"></span><b>{phaseLabel}</b><span class="detail">{detail}</span>
     <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="m4.5 2.5 3.5 3.5-3.5 3.5" /></svg>
   </button>
 {:else}
@@ -136,9 +159,9 @@
   {#if model.history}
   {@const h = model.history}
   <div class="hd">
-    <span class="htitle">识别历史</span>
-    <span class="hsub">{h.enabled ? `最近 ${h.items.length} 条` : ""}</span>
-    <button class="close" title="返回候选（Tab / Esc）" aria-label="返回候选" onclick={() => action("pick_key", { key: "Escape" })}>
+    <span class="htitle">{t("识别历史", "辨識記錄")}</span>
+    <span class="hsub">{h.enabled ? `最近 ${h.items.length} ${t("条", "筆")}` : ""}</span>
+    <button class="close" title={t("返回候选（Tab / Esc）", "返回候選文字（Tab / Esc）")} aria-label={t("返回候选", "返回候選文字")} onclick={() => action("pick_key", { key: "Escape" })}>
       <svg viewBox="0 0 12 12" width="10" height="10"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
     </button>
   </div>
@@ -148,17 +171,17 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="row" class:active={i === h.sel} onclick={() => action("pick_choose", { index: i })}>
       <span class="num">{i < 9 ? i + 1 : "•"}</span>
-      <span class="name"><span class="sdot" class:s-final={e.delivered} class:s-error={!e.delivered}></span><ChIcon ch={e.channel} size="xs" />{CH[e.channel]?.short ?? e.channel}</span>
+      <span class="name"><span class="sdot" class:s-final={e.delivered} class:s-error={!e.delivered}></span><ChIcon ch={e.channel} size="xs" />{channelInfo(e.channel)?.short ?? e.channel}</span>
       <div class="text">{e.text}</div>
       <span class="meta">{relTime(e.ts)}</span>
     </div>
   {:else}
-    <div class="empty">{h.enabled ? "暂无识别历史" : "识别历史未开启，可在「设置 → 历史」中打开"}</div>
+    <div class="empty">{h.enabled ? t("暂无识别历史", "目前沒有辨識記錄") : t("识别历史未开启，可在「设置 → 历史」中打开", "可在「設定 → 辨識記錄」開啟辨識記錄")}</div>
   {/each}
   </div>
   <div class="ft">
-    {#if h.items.length}<span><kbd>1-{Math.min(h.items.length, 9)}</kbd>选择</span><span><kbd>↑↓</kbd>切换</span><span><kbd>↵</kbd>上屏</span>{/if}
-    <span><kbd>Tab</kbd>返回候选</span>
+    {#if h.items.length}<span><kbd>1-{Math.min(h.items.length, 9)}</kbd>{t("选择", "選擇")}</span><span><kbd>↑↓</kbd>{t("切换", "切換")}</span><span><kbd>↵</kbd>{t("上屏", "輸入")}</span>{/if}
+    <span><kbd>Tab</kbd>{t("返回候选", "返回候選")}</span>
     {@render foldButton()}
   </div>
   {:else}
@@ -166,17 +189,17 @@
     {#if model.recording}<span class="rec"></span>{/if}
     <div class="wave"><Wave level={model.recording ? level : 0} idle={!model.recording} height={26} /></div>
     <span class="state">
-      {#if model.recording}聆听中 · 松开结束
-      {:else if model.finalized?.state === "busy"}<span class="spinner"></span>LLM 融合定稿中 · 可手选
-      {:else if model.finalized?.state === "failed"}<span class="err">LLM 定稿失败{model.finalized.note ? `，${model.finalized.note}` : "，请手动选择"}</span>
-      {:else if model.finalized?.state === "skipped"}<span class="ok">● 已省去 LLM · 按回车上屏</span>
-      {:else if model.finalized?.state === "ready"}<span class="ok">● LLM 定稿完成 · 按回车上屏</span>
-      {:else if model.jev === "busy"}<span class="spinner"></span>Jev 智能选择中 · 可手选
-      {:else if model.jev === "failed"}<span class="err">智能选择失败，请手动选择</span>
+      {#if model.recording}{t("聆听中 · 松开结束", "錄音中 · 放開即結束")}
+      {:else if model.finalized?.state === "busy"}<span class="spinner"></span>{t("LLM 融合定稿中 · 可手选", "LLM 正在整合定稿 · 可手動選擇")}
+      {:else if model.finalized?.state === "failed"}<span class="err">{t("LLM 定稿失败", "LLM 定稿失敗")}{model.finalized.note ? `，${uiMessage(model.finalized.note)}` : t("，请手动选择", "，請手動選擇")}</span>
+      {:else if model.finalized?.state === "skipped"}<span class="ok">● {t("已省去 LLM · 按回车上屏", "已略過 LLM · 按 Return 輸入")}</span>
+      {:else if model.finalized?.state === "ready"}<span class="ok">● {t("LLM 定稿完成 · 按回车上屏", "LLM 定稿完成 · 按 Return 輸入")}</span>
+      {:else if model.jev === "busy"}<span class="spinner"></span>{t("Jev 智能选择中 · 可手选", "Jev 正在智慧選擇 · 可手動選擇")}
+      {:else if model.jev === "failed"}<span class="err">{t("智能选择失败，请手动选择", "智慧選擇失敗，請手動選擇")}</span>
       {:else if waiting}<span class="spinner"></span>定稿中 {done}/{model.rows.length}
       {:else}<span class="ok">● 全部完成</span>{/if}
     </span>
-    <button class="close" title="关闭（Esc）" aria-label="关闭" onclick={() => action("pick_key", { key: "Escape" })}>
+    <button class="close" title={t("关闭（Esc）", "關閉（Esc）")} aria-label={t("关闭", "關閉")} onclick={() => action("pick_key", { key: "Escape" })}>
       <svg viewBox="0 0 12 12" width="10" height="10"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
     </button>
   </div>
@@ -196,7 +219,7 @@
       <span class="num star">✦</span>
       <span class="name">
         <span class="sdot s-{f.state === 'ready' || f.state === 'skipped' ? 'final' : f.state === 'failed' ? 'error' : 'wait'}"></span>
-        最终定稿
+        {t("最终定稿", "最終定稿")}
       </span>
       <div
         class="text"
@@ -206,18 +229,20 @@
         data-ch="llm"
       >
         {#if f.state === "idle"}
-          等待各渠道定稿后生成…
+          {t("等待各渠道定稿后生成…", "等待各服務完成辨識…")}
         {:else if f.state === "busy"}
-          {f.text || "LLM 正在综合对比各渠道结果…"}{#if f.text}<span class="cur"></span>{/if}
+          {f.text || t("LLM 正在综合对比各渠道结果…", "LLM 正在比對各服務的辨識結果…")}{#if f.text}<span class="cur"></span>{/if}
+        {:else if f.state === "failed"}
+          {uiMessage(f.text)}
         {:else}
           {f.text}
         {/if}
         {#if f.note && (f.state === "ready" || f.state === "skipped")}
-          <div class="fnote">{f.note}</div>
+          <div class="fnote">{uiMessage(f.note)}</div>
         {/if}
       </div>
       <span class="meta">
-        {#if f.state === "busy"}<span class="spinner"></span>{:else if f.state === "skipped"}省 Token{:else if f.ms != null}{(f.ms / 1000).toFixed(2)}s{/if}
+        {#if f.state === "busy"}<span class="spinner"></span>{:else if f.state === "skipped"}{t("省 Token", "節省 Token")}{:else if f.ms != null}{(f.ms / 1000).toFixed(2)}s{/if}
       </span>
     </div>
   {/if}
@@ -226,7 +251,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="row" class:active={!model.selFinal && i === model.sel} class:shake={i === shake} onclick={() => action("pick_choose", { index: i })}>
       <span class="num">{i + 1}</span>
-      <span class="name"><span class="sdot s-{r.state}"></span><ChIcon ch={r.channel} size="xs" />{CH[r.channel].short}</span>
+      <span class="name"><span class="sdot s-{r.state}"></span><ChIcon ch={r.channel} size="xs" />{channelInfo(r.channel).short}</span>
       <div
         class="text"
         class:live={r.state === "listen" || r.state === "wait"}
@@ -236,6 +261,8 @@
       >
         {#if r.state === "final"}
           {@html finals.get(r.channel) ?? esc(r.text)}
+        {:else if r.state === "skip" || r.state === "error"}
+          {uiMessage(r.text)}
         {:else}
           {r.text}{#if r.state === "listen" || r.state === "wait"}<span class="cur"></span>{/if}
         {/if}
@@ -247,8 +274,8 @@
   {/each}
   </div>
   <div class="ft">
-    <span><kbd>1-{model.rows.length}</kbd>选择</span><span><kbd>↑↓</kbd>切换</span><span><kbd>↵</kbd>上屏</span><span><kbd>Esc</kbd>取消</span><button class="ft-btn" onclick={() => action("pick_key", { key: "Tab" })}><kbd>Tab</kbd>历史</button>
-    {#if model.recording}<span class="tip">可提前预选</span>{/if}
+    <span><kbd>1-{model.rows.length}</kbd>{t("选择", "選擇")}</span><span><kbd>↑↓</kbd>{t("切换", "切換")}</span><span><kbd>↵</kbd>{t("上屏", "輸入")}</span><span><kbd>Esc</kbd>取消</span><button class="ft-btn" onclick={() => action("pick_key", { key: "Tab" })}><kbd>Tab</kbd>{t("历史", "記錄")}</button>
+    {#if model.recording}<span class="tip">{t("可提前预选", "可預先選擇")}</span>{/if}
     {@render foldButton()}
   </div>
   {/if}

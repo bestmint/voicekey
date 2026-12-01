@@ -19,11 +19,12 @@ function store() {
   const api = runInNewContext(`${compiled}\n({ app, init, refreshMics });`, {
     on: async (name, handler) => { listeners.set(name, handler); },
     call: (name) => {
-      if (name === "get_state") return Promise.resolve({ settings: { mic: "", theme: "system" } });
+      if (name === "get_state") return Promise.resolve({ settings: { mic: "", theme: "system", interfaceLanguage: "zh-TW" } });
       assert.equal(name, "microphones");
       return new Promise((resolve) => requests.push(resolve));
     },
     applyLook: () => {},
+    setInterfaceLanguage: () => {},
     matchMedia: () => ({ addEventListener: () => {} }),
   });
   return { ...api, requests, listeners };

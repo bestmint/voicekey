@@ -1,9 +1,10 @@
 <script lang="ts">
   import { app } from "../lib/store.svelte";
-  import { call, CH, LOGIN, type Channel } from "../lib/api";
+  import { call, type Channel } from "../lib/api";
+  import { t, channelInfo, loginInfo, uiMessage } from "../lib/i18n.svelte";
 
   let { ch }: { ch: Channel } = $props();
-  const info = $derived(LOGIN[ch]!);
+  const info = $derived(loginInfo(ch)!);
   const on = $derived(app.accounts[ch] ?? false);
   let cookie = $state("");
   let busy = $state(false);
@@ -37,23 +38,23 @@
   }
 </script>
 
-<h3>{CH[ch].name}账号</h3>
+<h3>{t(`${channelInfo(ch).name}账号`, `${channelInfo(ch).name}帳號`)}</h3>
 <div class="group">
   <div class="row">
     <div class="lbl">
-      {#if on}<span class="ok">● 已登录</span>{:else}未登录{/if}
-      <small>在弹出的官方网页登录{info.account}账号，完成后窗口自动关闭。登录 Cookie 只保存在本机</small>
+      {#if on}<span class="ok">● {t("已登录", "已登入")}</span>{:else}{t("未登录", "未登入")}{/if}
+      <small>{t(`在弹出的官方网页登录${info.account}账号，完成后窗口自动关闭。登录 Cookie 只保存在本机`, `請在開啟的官方網頁登入${info.account}帳號。登入後視窗會自動關閉，登入 Cookie 只會儲存在這部電腦。`)}</small>
     </div>
-    {#if on}<button class="btn" onclick={logout}>退出登录</button>{:else}<button class="btn pri" onclick={login}>登录</button>{/if}
+    {#if on}<button class="btn" onclick={logout}>{t("退出登录", "登出")}</button>{:else}<button class="btn pri" onclick={login}>{t("登录", "登入")}</button>{/if}
   </div>
   {#if !on}
     <div class="row">
-      <div class="lbl">或手动粘贴登录 Cookie<small>{info.cookie}</small></div>
+      <div class="lbl">{t("或手动粘贴登录 Cookie", "或手動貼上登入 Cookie")}<small>{info.cookie}</small></div>
       <input class="in" type="password" autocomplete="off" spellcheck="false" aria-label="Cookie" placeholder="Cookie" bind:value={cookie} />
-      <button class="btn" disabled={busy || !cookie.trim()} onclick={submit}>{busy ? "验证中…" : "保存"}</button>
+      <button class="btn" disabled={busy || !cookie.trim()} onclick={submit}>{busy ? t("验证中…", "驗證中…") : t("保存", "儲存")}</button>
     </div>
   {/if}
-  {#if err && !on}<div class="row"><small class="err">{err}</small></div>{/if}
+  {#if err && !on}<div class="row"><small class="err">{uiMessage(err)}</small></div>{/if}
 </div>
 
 <style>

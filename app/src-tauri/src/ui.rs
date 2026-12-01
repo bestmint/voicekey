@@ -1,5 +1,5 @@
 //! 窗口与托盘：设置窗口、胶囊浮层（hud）、候选面板（pick）
-use crate::settings::{Channel, Settings};
+use crate::settings::{Channel, InterfaceLanguage, Settings};
 use crate::AppState;
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -157,9 +157,10 @@ pub fn show_settings<R: Runtime>(app: &AppHandle<R>) {
         let _ = w.set_focus();
         return;
     }
+    let language = app.state::<AppState>().settings.read().unwrap().interface_language;
     let b = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .initialization_script("window.__VK_VIEW = \"settings\";")
-        .title("VoiceKey 设置")
+        .title(settings_title(language))
         .inner_size(860.0, 600.0)
         .resizable(false)
         .maximizable(false)
@@ -170,6 +171,33 @@ pub fn show_settings<R: Runtime>(app: &AppHandle<R>) {
     if let Ok(w) = built {
         let _ = w.set_focus();
     }
+}
+
+fn settings_title(language: InterfaceLanguage) -> &'static str {
+    language.text("VoiceKey 设置", "VoiceKey 設定")
+}
+
+pub fn refresh_settings_title<R: Runtime>(app: &AppHandle<R>, language: InterfaceLanguage) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_title(settings_title(language));
+    }
+}
+
+pub fn channel_title(channel: Channel, language: InterfaceLanguage) -> &'static str {
+    language.text(channel.title(), match channel {
+        Channel::Doubao => "豆包輸入法",
+        Channel::Wetype => "微信輸入法",
+        Channel::Qwen => "千問輸入法",
+        Channel::Baidu => "百度輸入法",
+        Channel::Sogou => "搜狗輸入法",
+        Channel::Iflytek => "訊飛輸入法",
+        Channel::Chatterfly => "Chatterfly",
+        Channel::QwenApp => "千問 App",
+        Channel::Bageshuo => "叭哥說",
+        Channel::Offline => "豆包離線",
+        Channel::WetypeOffline => "微信離線",
+        Channel::All => "多服務辨識（說完選擇）",
+    })
 }
 
 fn current_channel<R: Runtime>(app: &AppHandle<R>) -> Channel {
@@ -323,12 +351,32 @@ pub fn pick_hide<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-fn tray_menu<R: Runtime>(app: &AppHandle<R>, s: &Settings, paused: bool) -> tauri::Result<Menu<R>> {
-    let head = if paused {
-        "已暂停监听".to_string()
+fn shortcut_label(name: String, language: InterfaceLanguage) -> String {
+    if language == InterfaceLanguage::TraditionalChinese && name.contains("鼠标") {
+        name.replace("鼠标中键", "滑鼠中鍵")
+            .replace("鼠标侧键（后退）", "滑鼠側鍵（上一頁）")
+            .replace("鼠标侧键（前进）", "滑鼠側鍵（下一頁）")
+            .replace("鼠标按键 ", "滑鼠按鈕 ")
     } else {
-        let tap = s.tap_shortcut.as_ref().map(|t| format!(" 或点按 {}", t.title())).unwrap_or_default();
-        format!("长按 {}{} 说话", s.hold_name(), tap)
+        name
+    }
+}
+
+fn tray_menu<R: Runtime>(app: &AppHandle<R>, s: &Settings, paused: bool) -> tauri::Result<Menu<R>> {
+    let lang = s.interface_language;
+    let head = if paused {
+        lang.text("已暂停监听", "已暫停監聽").to_string()
+    } else {
+        let tap = s.tap_shortcut.as_ref().map(|t| {
+            format!(" {} {}", lang.text("或点按", "或按一下"), shortcut_label(t.title(), lang))
+        }).unwrap_or_default();
+        format!(
+            "{} {}{} {}",
+            lang.text("长按", "按住"),
+            shortcut_label(s.hold_name(), lang),
+            tap,
+            lang.text("说话", "說話"),
+        )
     };
     let mut items: Vec<Box<dyn IsMenuItem<R>>> = vec![
         Box::new(MenuItem::with_id(app, "head", head, false, None::<&str>)?),
@@ -336,18 +384,19 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, s: &Settings, paused: bool) -> taur
     ];
     for c in Channel::available() {
         let id = format!("ch:{}", serde_json::to_value(c)?.as_str().unwrap_or(""));
-        items.push(Box::new(CheckMenuItem::with_id(app, id, c.title(), true, s.channel == c, None::<&str>)?));
+        items.push(Box::new(CheckMenuItem::with_id(app, id, channel_title(c, lang), true, s.channel == c, None::<&str>)?));
     }
     items.push(Box::new(PredefinedMenuItem::separator(app)?));
-    items.push(Box::new(CheckMenuItem::with_id(app, "pause", "暂停监听", true, paused, None::<&str>)?));
+    items.push(Box::new(CheckMenuItem::with_id(app, "pause", lang.text("暂停监听", "暫停監聽"), true, paused, None::<&str>)?));
     if let Some(v) = crate::update::available() {
-        items.push(Box::new(MenuItem::with_id(app, "update", format!("更新到 v{v} 并重启"), true, None::<&str>)?));
+        let title = format!("{} v{v} {}", lang.text("更新到", "更新至"), lang.text("并重启", "並重新啟動"));
+        items.push(Box::new(MenuItem::with_id(app, "update", title, true, None::<&str>)?));
     } else if crate::update::downloading() {
-        items.push(Box::new(MenuItem::with_id(app, "update", "正在下载更新…", false, None::<&str>)?));
+        items.push(Box::new(MenuItem::with_id(app, "update", lang.text("正在下载更新…", "正在下載更新…"), false, None::<&str>)?));
     }
-    items.push(Box::new(MenuItem::with_id(app, "settings", "设置…", true, Some("CmdOrCtrl+,"))?));
+    items.push(Box::new(MenuItem::with_id(app, "settings", lang.text("设置…", "設定…"), true, Some("CmdOrCtrl+,"))?));
     items.push(Box::new(PredefinedMenuItem::separator(app)?));
-    items.push(Box::new(MenuItem::with_id(app, "quit", "退出 VoiceKey", true, Some("CmdOrCtrl+Q"))?));
+    items.push(Box::new(MenuItem::with_id(app, "quit", lang.text("退出 VoiceKey", "結束 VoiceKey"), true, Some("CmdOrCtrl+Q"))?));
     let refs: Vec<&dyn IsMenuItem<R>> = items.iter().map(|b| b.as_ref()).collect();
     Menu::with_items(app, &refs)
 }

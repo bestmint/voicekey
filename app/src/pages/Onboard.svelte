@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { app, save, refreshPerms, refreshMics } from "../lib/store.svelte";
   import { call, holdName } from "../lib/api";
+  import { shortcutName, t } from "../lib/i18n.svelte";
   import Logo from "../lib/Logo.svelte";
   import Perms from "./Perms.svelte";
   import Wave from "../lib/Wave.svelte";
@@ -11,8 +12,8 @@
   const steps = mac ? ["perm", "mic", "try"] : ["mic", "try"];
   let i = $state(0);
   const step = $derived(steps[i]);
-  const hold = $derived(holdName(app.s!, app.info!.holdKeys));
-  const tap = $derived(app.s!.tapShortcut?.name);
+  const hold = $derived(shortcutName(holdName(app.s!, app.info!.holdKeys)));
+  const tap = $derived(app.s!.tapShortcut ? shortcutName(app.s!.tapShortcut.name) : "");
 
   onMount(() => {
     refreshMics();
@@ -53,31 +54,31 @@
   <div class="steps">{#each steps as _, k}<i class:on={k <= i}></i>{/each}</div>
   {#if i === 0}<div class="hero"><Logo /></div>{/if}
   {#if step === "perm"}
-    <h2>授予两项权限</h2>
-    <div class="sub">VoiceKey 需要监听快捷键并把文字打到光标处。授权后状态会自动刷新。</div>
+    <h2>{t("授予两项权限", "授予兩項權限")}</h2>
+    <div class="sub">{t("VoiceKey 需要监听快捷键并把文字打到光标处。授权后状态会自动刷新。", "VoiceKey 需要偵測快捷鍵，並在游標處輸入文字。授權後會自動更新狀態。")}</div>
     <div class="group left"><Perms /></div>
   {:else if step === "mic"}
-    <h2>试试麦克风</h2>
-    <div class="sub">说几句话，看看声波是否跟着起伏。</div>
+    <h2>{t("试试麦克风", "測試麥克風")}</h2>
+    <div class="sub">{t("说几句话，看看声波是否跟着起伏。", "說幾句話，看看聲波會不會跟著變化。")}</div>
     <div class="big"><Wave level={app.level} height={64} /></div>
     <div class="group left">
       <div class="row">
-        <div class="lbl">输入设备</div>
+        <div class="lbl">{t("输入设备", "輸入裝置")}</div>
         <select class="sel" value={app.s!.mic} onchange={(e) => { save({ mic: e.currentTarget.value }); call("meter", { on: true }); }}>
-          <option value="">系统默认</option>
+          <option value="">{t("系统默认", "系統預設")}</option>
           {#each app.mics as m}<option value={m}>{m}</option>{/each}
         </select>
       </div>
     </div>
   {:else}
-    <h2>按住快捷键说一句</h2>
-    <div class="sub">点一下下面的输入框，按住 <b>{hold}</b> 说「你好 VoiceKey」，松开即上屏。</div>
-    <textarea class="try" placeholder="在这里试一试"></textarea>
-    {#if tap}<div class="tip">也可以点按 <b>{tap}</b>，{app.s!.silenceStop ? "停顿后自动结束" : "再点一次结束"}</div>{/if}
+    <h2>{t("按住快捷键说一句", "按住快捷鍵說一句話")}</h2>
+    <div class="sub">{t("点一下下面的输入框，按住", "按一下下方的輸入框，再按住")} <b>{hold}</b> {t("说「你好 VoiceKey」，松开即上屏。", "說「你好 VoiceKey」。放開按鍵後就會輸入文字。")}</div>
+    <textarea class="try" placeholder={t("在这里试一试", "在這裡試試看")}></textarea>
+    {#if tap}<div class="tip">{t("也可以点按", "也可以按一下")} <b>{tap}</b>，{app.s!.silenceStop ? t("停顿后自动结束", "停頓後會自動結束錄音") : t("再点一次结束", "再按一下即可結束錄音")}</div>{/if}
   {/if}
   <div class="nav">
     <button class="btn" style:visibility={i ? "visible" : "hidden"} onclick={() => i--}>上一步</button>
-    <button class="btn pri" onclick={next}>{i === steps.length - 1 ? "开始使用" : "继续"}</button>
+    <button class="btn pri" onclick={next}>{i === steps.length - 1 ? t("开始使用", "開始使用") : t("继续", "繼續")}</button>
   </div>
 </div>
 
