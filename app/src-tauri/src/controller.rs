@@ -1,5 +1,7 @@
 //! 会话编排：快捷键 → 录音 → 识别 → 上屏；「全部」模式流式候选面板；设置页渠道对比
 use crate::hotkey::{HotEvent, Shared};
+#[cfg(target_os = "macos")]
+use crate::settings::SentenceEndingPunctuation;
 use crate::settings::{Channel, Settings};
 use crate::sound::SoundEvent;
 use crate::{offline, ui, wtoffline, AppState};
@@ -507,6 +509,38 @@ fn should_paste(allowed: bool, force: bool) -> bool {
     allowed || force
 }
 
+#[cfg(target_os = "macos")]
+fn format_sentence_ending(mut text: String, mode: SentenceEndingPunctuation) -> String {
+    const CLOSING_MARKS: &[char] = &['"', '\'', '’', '”', ')', ']', '}', '）', '】', '〕', '〉', '》', '」', '』'];
+    const SENTENCE_MARKS: &[char] = &[',', '.', '!', '?', ';', ':', '，', '．', '。', '！', '？', '；', '：', '、', '…', '｡', '､'];
+    const COMMA_OR_PERIOD: &[char] = &[',', '.', '，', '．', '。', '｡'];
+    const DOTS: &[char] = &['.', '．'];
+    let removable = match mode {
+        SentenceEndingPunctuation::Keep => return text,
+        SentenceEndingPunctuation::Remove => SENTENCE_MARKS,
+        SentenceEndingPunctuation::Auto => COMMA_OR_PERIOD,
+    };
+
+    // Keep closing quotes and brackets outside the punctuation being removed.
+    let content = text.trim_end().trim_end_matches(CLOSING_MARKS);
+    let end = content.len();
+    let mut start = end;
+    for (index, mark) in content.char_indices().rev() {
+        if !removable.contains(&mark) {
+            break;
+        }
+        // Automatic mode treats repeated Latin dots as an ellipsis.
+        if mode == SentenceEndingPunctuation::Auto && DOTS.contains(&mark) && content[..index].ends_with(DOTS) {
+            break;
+        }
+        start = index;
+    }
+    if start < end {
+        text.replace_range(start..end, "");
+    }
+    text
+}
+
 /// 依輸出設定轉換要寫入輸入框、剪貼簿和辨識記錄的文字。
 fn output_text(settings: &Settings, text: String) -> String {
     #[cfg(target_os = "macos")]
@@ -514,6 +548,8 @@ fn output_text(settings: &Settings, text: String) -> String {
     if settings.strip_punctuation {
         return voicekey_core::util::strip_punctuation(&text);
     }
+    #[cfg(target_os = "macos")]
+    let text = format_sentence_ending(text, settings.sentence_ending_punctuation);
     text
 }
 
@@ -1901,6 +1937,51 @@ mod tests {
     use super::{awaits_choice, jev_finals, seal_slow_rows, FinalizedRow, JevConfig, JevState, LlmState, PickProgress, Row, RowState, Segments, SelectionThreshold};
     use std::time::{Duration, Instant};
     use crate::settings::Channel;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn trailing_punctuation_is_only_removed_from_the_end_of_the_output() {
+        let mut settings = super::Settings::default();
+        let input = "你好，世界。再見！？";
+        assert_eq!(super::output_text(&settings, input.into()), input);
+
+        settings.sentence_ending_punctuation = super::SentenceEndingPunctuation::Remove;
+        for (input, expected) in [
+            (input, "你好，世界。再見"),
+            ("他說：「明天見。」\n", "他說：「明天見」\n"),
+            ("Version 3.14, go to https://example.com/a...", "Version 3.14, go to https://example.com/a"),
+            ("1,234 / 3.14 / 09:30", "1,234 / 3.14 / 09:30"),
+            ("！？…", ""),
+        ] {
+            assert_eq!(super::output_text(&settings, input.into()), expected);
+        }
+
+        settings.strip_punctuation = true;
+        assert_eq!(super::output_text(&settings, input.into()), "你好世界再見");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn automatic_sentence_ending_only_omits_trailing_commas_and_periods() {
+        let mut settings = super::Settings::default();
+        settings.sentence_ending_punctuation = super::SentenceEndingPunctuation::Auto;
+        for (input, expected) in [
+            ("你好，世界。再見，", "你好，世界。再見"),
+            ("他說：「明天見。」", "他說：「明天見」"),
+            ("他說：「真的嗎？」", "他說：「真的嗎？」"),
+            ("好啊！。", "好啊！"),
+            ("等等……", "等等……"),
+            ("Please wait...,", "Please wait..."),
+            ("Version 3.14.", "Version 3.14"),
+            ("有哪些選項：", "有哪些選項："),
+            ("甲、", "甲、"),
+        ] {
+            assert_eq!(super::output_text(&settings, input.into()), expected);
+        }
+        assert_eq!(super::output_text(&settings, "支持。".into()), "支援");
+        settings.use_taiwan_terms = false;
+        assert_eq!(super::output_text(&settings, "支持。".into()), "支持");
+    }
 
     #[test]
     fn awaits_choice_only_once_nothing_automatic_is_left() {

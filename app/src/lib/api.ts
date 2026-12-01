@@ -13,6 +13,7 @@ import bageshuo from "../assets/logos/bageshuo.png";
 export type Channel = "doubao" | "wetype" | "qwen" | "baidu" | "sogou" | "iflytek" | "chatterfly" | "qwenapp" | "bageshuo" | "offline" | "wetypeoffline" | "all";
 export type InterfaceLanguage = "zh-TW" | "zh-CN";
 export type ChineseOutput = "traditional" | "simplified";
+export type SentenceEndingPunctuation = "keep" | "remove" | "auto";
 export interface Shortcut { code: number; mods: number; name: string }
 export interface Combo { codes: number[]; name: string }
 export interface JevConfig {
@@ -42,6 +43,7 @@ export interface Settings {
   soundEnabled: boolean; soundStart: string; soundProcessing: string; soundError: string;
   autostart: boolean; theme: string; lowerSystemVolume: boolean; lowerSystemVolumePercent: number; onboarded: boolean;
   jev: JevConfig; llm: LlmConfig; historyEnabled: boolean; historyLimit: number; stripPunctuation: boolean;
+  sentenceEndingPunctuation: SentenceEndingPunctuation;
   forcePasteWithoutTarget: boolean;
   interfaceLanguage: InterfaceLanguage; chineseOutput: ChineseOutput;
   useTaiwanTerms: boolean;

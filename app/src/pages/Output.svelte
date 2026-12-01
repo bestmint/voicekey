@@ -8,6 +8,12 @@
     ["collapsed", t("默认收起", "預設收合")],
     ["expanded", t("默认展开", "預設展開")],
   ] as const);
+  const sentenceEndingModes = $derived([
+    ["keep", t("句末有标点", "句末有標點"), t("保留识别结果原有的句末标点。", "保留辨識結果原有的句末標點。")],
+    ["remove", t("句末不加标点", "句末不加標點"), t("移除识别结果末尾的标点，保留中间的标点。", "移除辨識結果結尾的標點，保留中間的標點。")],
+    ["auto", t("自动加标点", "自動加標點"), t("省略识别结果末尾的逗号和句号，保留问号、感叹号等其他标点。", "省略辨識結果末尾的逗號和句號，保留問號、驚嘆號等其他標點。")],
+  ] as const);
+  const sentenceEndingDescription = $derived(sentenceEndingModes.find(([mode]) => mode === s.sentenceEndingPunctuation)?.[2]);
 </script>
 
 <h2>{t("输出", "輸出")}</h2>
@@ -23,7 +29,7 @@
     </div>
     {#if s.chineseOutput === "traditional"}
       <div class="row">
-        <div class="lbl">{t("转换为台湾用语", "轉換為臺灣用語")}<small id="taiwan-terms-description">{t("例如将「支持」转换为「支援」。关闭后保留原有用词，只转换为繁体字。", "例如將「支持」轉成「支援」。關閉後保留原有用詞，只轉換為繁體字。")}</small></div>
+        <div class="lbl">{t("转换为台湾用语", "轉換為臺灣用語")}<small id="taiwan-terms-description">{t("关闭后保留原有输出，只转换为繁体字", "關閉後保留原有輸出，只轉換為繁體字")}</small></div>
         <button type="button" class="sw" class:on={s.useTaiwanTerms} role="switch" aria-checked={s.useTaiwanTerms} aria-label={t("转换为台湾用语", "轉換為臺灣用語")} aria-describedby="taiwan-terms-description" onclick={() => save({ useTaiwanTerms: !s.useTaiwanTerms })}></button>
       </div>
     {/if}
@@ -48,6 +54,21 @@
     <div class="lbl">{t("去除标点", "移除標點符號")}<small>{t("上屏前删掉逗号、句号等标点；小数点、千分位、时间和网址中的符号保留", "輸入前移除逗號、句號等標點，保留小數點、千分位符號，以及時間和網址裡的符號。")}</small></div>
     <button class="sw" class:on={s.stripPunctuation} onclick={() => save({ stripPunctuation: !s.stripPunctuation })} aria-label={t("去除标点", "移除標點符號")}></button>
   </div>
+  {#if app.info?.platform === "mac"}
+    <div class="row">
+      <div class="lbl">
+        {t("句末标点", "句末標點")}
+        <small id="sentence-ending-description" aria-live="polite">{sentenceEndingDescription}</small>
+      </div>
+      <div class="segc" role="group" aria-label={t("句末标点", "句末標點")} aria-describedby="sentence-ending-description">
+        {#each sentenceEndingModes as [mode, label]}
+          <button type="button" class:on={s.sentenceEndingPunctuation === mode} aria-pressed={s.sentenceEndingPunctuation === mode} onclick={() => {
+            if (s.sentenceEndingPunctuation !== mode) save({ sentenceEndingPunctuation: mode });
+          }}>{label}</button>
+        {/each}
+      </div>
+    </div>
+  {/if}
   <div class="row">
     <div class="lbl">{t("无输入位置时也强制上屏", "找不到輸入位置時仍強制貼上")}<small>{t("开启后即使识别不到输入框也会直接粘贴，可能贴到错误位置，默认关闭", "開啟後，即使偵測不到輸入欄位也會直接貼上文字，可能貼到錯誤位置。預設關閉。")}</small></div>
     <button class="sw" class:on={s.forcePasteWithoutTarget} onclick={() => save({ forcePasteWithoutTarget: !s.forcePasteWithoutTarget })} aria-label={t("无输入位置时也强制上屏", "找不到輸入位置時仍強制貼上")}></button>
