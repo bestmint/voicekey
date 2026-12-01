@@ -215,6 +215,8 @@ pub struct Settings {
     pub jev: voicekey_core::jev::Config,
     /// 多渠道定稿后的自动 LLM 融合定稿配置（OpenAI 兼容）；默认关闭
     pub llm: voicekey_core::llm::Config,
+    /// 使用相同的文字模型連線，獨立整理辨識結果。
+    pub text_polish_enabled: bool,
     /// 识别历史（只存内存）；默认关闭，隐私优先
     pub history_enabled: bool,
     pub history_limit: u32,
@@ -260,6 +262,7 @@ impl Default for Settings {
             onboarded: false,
             jev: voicekey_core::jev::Config::default(),
             llm: voicekey_core::llm::Config::default(),
+            text_polish_enabled: false,
             history_enabled: false,
             history_limit: HISTORY_LIMIT_DEFAULT,
             chinese_output: ChineseOutput::default(),

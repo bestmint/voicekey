@@ -12,6 +12,8 @@ use win as imp;
 mod volume;
 
 pub use imp::{caret, copy, front_app, has_text_target, inject_key, paste, secure_input, start_hook, FrontApp};
+#[cfg(target_os = "macos")]
+pub use mac::{focused_text, FocusedText};
 pub use volume::OutputVolumeDucker;
 
 pub const CTRL: u8 = 1;

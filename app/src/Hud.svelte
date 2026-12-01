@@ -39,10 +39,12 @@
     {/if}
     {#if st.text}
       <div class="live"><span>{st.state === "info" || st.state === "error" ? uiMessage(st.text) : st.text}</span></div>
+    {:else if st.state === "polish"}
+      <div class="hint">{t("正在整理文字…", "正在整理文字…")}</div>
     {:else if st.state === "wait"}
       <div class="hint">{t("识别中…", "辨識中…")}</div>
     {/if}
-    {#if st.state === "wait"}<span class="spin"></span>{/if}
+    {#if st.state === "wait" || st.state === "polish"}<span class="spin"></span>{/if}
   </div>
 </div>
 

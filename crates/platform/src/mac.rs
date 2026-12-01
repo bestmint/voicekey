@@ -53,6 +53,7 @@ extern "C" {
     fn AXUIElementCreateSystemWide() -> Ref;
     fn AXUIElementCopyAttributeValue(el: Ref, attr: CFStringRef, out: *mut Ref) -> i32;
     fn AXUIElementCopyParameterizedAttributeValue(el: Ref, attr: CFStringRef, param: Ref, out: *mut Ref) -> i32;
+    fn AXUIElementGetPid(el: Ref, pid: *mut i32) -> i32;
     fn AXUIElementSetMessagingTimeout(el: Ref, t: f32) -> i32;
     fn AXUIElementCreateApplication(pid: i32) -> Ref;
     fn AXValueCreate(kind: u32, value: *const c_void) -> Ref;
@@ -406,6 +407,36 @@ unsafe fn focused_element() -> Option<CFType> {
 /// 前台应用（按 pid 记录，便于跨线程）
 #[derive(Clone, Copy, Debug)]
 pub struct FrontApp(i32);
+
+/// An editable element and its selection at the start of a delayed paste.
+#[derive(PartialEq)]
+pub struct FocusedText {
+    element: CFType,
+    selection: [isize; 2],
+}
+
+// The retained AXUIElement is an immutable reference to a remote element. The
+// controller owns this snapshot and can move it between runtime threads.
+unsafe impl Send for FocusedText {}
+
+pub fn focused_text() -> Option<FocusedText> {
+    if secure_input() {
+        return None;
+    }
+    let app = front_app()?;
+    unsafe {
+        let element = focused_element()?;
+        let el = element.as_CFTypeRef() as Ref;
+        let mut pid = 0;
+        if AXUIElementGetPid(el, &mut pid) != 0 || pid != app.0 {
+            return None;
+        }
+        let range = ax_attr(el, "AXSelectedTextRange")?;
+        let mut selection = [0isize; 2];
+        let valid = AXValueGetValue(range.as_CFTypeRef() as Ref, 4, selection.as_mut_ptr().cast());
+        (valid && selection[0] >= 0 && selection[1] >= 0).then_some(FocusedText { element, selection })
+    }
+}
 
 #[link(name = "Carbon", kind = "framework")]
 extern "C" {

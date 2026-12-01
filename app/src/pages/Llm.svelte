@@ -3,6 +3,7 @@
   import { call, type LlmConfig, type LlmTested, type PromptPreview } from "../lib/api";
   import { t, uiMessage } from "../lib/i18n.svelte";
 
+  let { connectionOnly = false }: { connectionOnly?: boolean } = $props();
   let d = $state<LlmConfig>({ ...app.s!.llm });
   let busy = $state(false);
   let testResult = $state<{ ok: true; value: LlmTested } | { ok: false; error: string } | null>(null);
@@ -33,7 +34,10 @@
         baseUrl = app.s!.llm.baseUrl;
       }
     }
-    save({ llm: { ...d, baseUrl } });
+    const llm = connectionOnly
+      ? { ...app.s!.llm, baseUrl, apiKey: d.apiKey, model: d.model, timeoutMs: d.timeoutMs }
+      : { ...d, baseUrl };
+    save({ llm });
     if (showPreview) refreshPreview();
   };
 
@@ -78,6 +82,7 @@
   function testedText({ text, ms, model, usage }: LlmTested) {
     const tokenUsage = usage ? ` · ${usage.totalTokens} tokens` : "";
     const details = `${text}（${ms}ms · ${model}${tokenUsage}）`;
+    if (connectionOnly) return t(`整理结果：${details}`, `整理結果 · ${details}`);
     return t(`定稿：${details}`, `定稿 · ${details}`);
   }
 
@@ -85,7 +90,7 @@
     busy = true;
     testResult = null;
     try {
-      const value = await call<LlmTested>("llm_test", { config: { ...d } });
+      const value = await call<LlmTested>(connectionOnly ? "text_polish_test" : "llm_test", { config: { ...d } });
       testResult = { ok: true, value };
     } catch (e) {
       testResult = { ok: false, error: String(e) };
@@ -95,30 +100,33 @@
   }
 </script>
 
-<h3>{t("LLM 融合定稿（OpenAI 兼容）", "LLM 整合定稿（相容於 OpenAI）")}</h3>
+<h3>{connectionOnly ? t("文字模型连接", "文字模型連線") : t("LLM 融合定稿（OpenAI 兼容）", "LLM 整合定稿（相容於 OpenAI）")}</h3>
 <div class="group">
-  <div class="row">
-    <div class="lbl">
-      {t("多渠道定稿后由 LLM 综合生成最终结果", "由 LLM 整合各服務的辨識結果")}
-      <small>{t("对比各渠道识别文本，纠错并补全标点，在候选框顶部新增「最终定稿」行。识别文本会发送到你填写的地址。配置完成后由 LLM 代替 Jev 评选，Jev 设置保持不变，关闭 LLM 即恢复", "將辨識文字傳送到你指定的網址，由 LLM 比對文字、修正錯字並補上標點符號。「最終定稿」會出現在候選清單上方。完成設定後會使用 LLM 定稿，關閉此功能即可恢復原本的 Jev 選擇方式。")}</small>
+  {#if !connectionOnly}
+    <div class="row">
+      <div class="lbl">
+        {t("多渠道定稿后由 LLM 综合生成最终结果", "由 LLM 整合各服務的辨識結果")}
+        <small>{t("对比各渠道识别文本，纠错并补全标点，在候选框顶部新增「最终定稿」行。识别文本会发送到你填写的地址。配置完成后由 LLM 代替 Jev 评选，Jev 设置保持不变，关闭 LLM 即恢复", "將辨識文字傳送到你指定的網址，由 LLM 比對文字、修正錯字並補上標點符號。「最終定稿」會出現在候選清單上方。完成設定後會使用 LLM 定稿，關閉此功能即可恢復原本的 Jev 選擇方式。")}</small>
+      </div>
+      <button class="sw" class:on={d.enabled} onclick={toggleEnabled} aria-label={t("启用 LLM 融合定稿", "啟用 LLM 整合定稿")}></button>
     </div>
-    <button class="sw" class:on={d.enabled} onclick={toggleEnabled} aria-label={t("启用 LLM 融合定稿", "啟用 LLM 整合定稿")}></button>
-  </div>
+  {/if}
 
-  {#if d.enabled}
+  {#if connectionOnly || d.enabled}
     {#if missing.length}
       <div class="row"><small class="err">{t(`尚未配置，不会发送任何请求：还缺 ${missing.join("、")}`, `填完 ${missing.join("、")} 後才會傳送請求。`)}</small></div>
     {/if}
     <div class="row">
       <div class="lbl">
         Base URL
-        <small>{t("OpenAI 兼容接口地址，自动补全 /chat/completions。远程须 https://，本机可用 http://localhost", "填入相容於 OpenAI 的 API 網址，系統會自動加上 /chat/completions。遠端服務須使用 https://，本機可使用 http://localhost。")}</small>
+        <small>{t("OpenAI 兼容接口地址，自动补全 /chat/completions。远程须 https://，本机可用 http://localhost", "填入相容於 OpenAI 的 API 網址，系統會自動加上 /chat/completions。遠端服務須使用 https://，本機可使用 http://localhost。")}{#if connectionOnly} {t("连接设置与 LLM 融合定稿共用。", "連線設定與 LLM 整合定稿共用。")}{/if}</small>
       </div>
       <input
         class="in"
         type="text"
         spellcheck="false"
-        placeholder="https://…/v1"
+        aria-label="Base URL"
+        placeholder={connectionOnly ? "http://localhost:11434/v1" : "https://…/v1"}
         bind:value={d.baseUrl}
         onblur={commit}
       />
@@ -136,7 +144,8 @@
         type="password"
         autocomplete="off"
         spellcheck="false"
-        placeholder="sk-..."
+        aria-label="API Key"
+        placeholder={connectionOnly ? "ollama" : "sk-..."}
         bind:value={d.apiKey}
         onblur={commit}
       />
@@ -150,144 +159,149 @@
         class="in"
         type="text"
         spellcheck="false"
-        placeholder={t("模型名", "模型名稱")}
+        aria-label={t("模型名", "模型名稱")}
+        placeholder={connectionOnly ? "qwen3:4b-instruct" : t("模型名", "模型名稱")}
         bind:value={d.model}
         onblur={commit}
       />
     </div>
-    <div class="row">
-      <div class="lbl">
-        {t("定稿后直接上屏", "定稿後直接輸入")}
-        <small>{t("开启后融合完成自动上屏；关闭则停留在候选框顶部「最终定稿」行，按回车确认或按数字键选原始渠道", "開啟後，定稿會自動輸入。關閉時，可以按 Return 確認候選清單上方的「最終定稿」，或按數字鍵選取原始辨識結果。")}</small>
+    {#if !connectionOnly}
+      <div class="row">
+        <div class="lbl">
+          {t("定稿后直接上屏", "定稿後直接輸入")}
+          <small>{t("开启后融合完成自动上屏；关闭则停留在候选框顶部「最终定稿」行，按回车确认或按数字键选原始渠道", "開啟後，定稿會自動輸入。關閉時，可以按 Return 確認候選清單上方的「最終定稿」，或按數字鍵選取原始辨識結果。")}</small>
+        </div>
+        <button
+          class="sw"
+          class:on={d.autoInsert}
+          onclick={() => {
+            d.autoInsert = !d.autoInsert;
+            commit();
+          }}
+          aria-label={t("定稿后直接上屏", "定稿後直接輸入")}
+        ></button>
       </div>
-      <button
-        class="sw"
-        class:on={d.autoInsert}
-        onclick={() => {
-          d.autoInsert = !d.autoInsert;
-          commit();
-        }}
-        aria-label={t("定稿后直接上屏", "定稿後直接輸入")}
-      ></button>
-    </div>
-    <div class="row">
-      <div class="lbl">
-        {t("流式输出（SSE）", "串流輸出（SSE）")}
-        <small>{t("开启后在候选框「最终定稿」行边生成边显示", "開啟後，候選清單中的「最終定稿」會隨生成進度顯示。")}</small>
+      <div class="row">
+        <div class="lbl">
+          {t("流式输出（SSE）", "串流輸出（SSE）")}
+          <small>{t("开启后在候选框「最终定稿」行边生成边显示", "開啟後，候選清單中的「最終定稿」會隨生成進度顯示。")}</small>
+        </div>
+        <button
+          class="sw"
+          class:on={d.stream}
+          onclick={() => {
+            d.stream = !d.stream;
+            commit();
+          }}
+          aria-label={t("流式输出", "串流輸出")}
+        ></button>
       </div>
-      <button
-        class="sw"
-        class:on={d.stream}
-        onclick={() => {
-          d.stream = !d.stream;
-          commit();
-        }}
-        aria-label={t("流式输出", "串流輸出")}
-      ></button>
-    </div>
+    {/if}
     <div class="row">
-      <div class="lbl">{t("请求超时", "請求逾時")}<small>{t("2–30 秒，超时后保留原始渠道供手选", "可設定 2 到 30 秒，逾時後仍可手動選取原始辨識結果。")}</small></div>
+      <div class="lbl">{t("请求超时", "請求逾時")}<small>{connectionOnly ? t("可设置 2 到 30 秒。超时后使用原文。", "可設定 2 到 30 秒。逾時後使用原文。") : t("2–30 秒，超时后保留原始渠道供手选", "可設定 2 到 30 秒，逾時後仍可手動選取原始辨識結果。")}</small></div>
       <div class="numbox">
-        <input class="in sm" type="number" min="2" max="30" step="1" bind:value={timeoutSec} onblur={commit} />
+        <input class="in sm" type="number" min="2" max="30" step="1" aria-label={t("请求超时（秒）", "請求逾時（秒）")} bind:value={timeoutSec} onblur={commit} />
         <span class="unit">秒</span>
       </div>
     </div>
 
     <!-- 省 Token：高相似度自动跳过 -->
-    <div class="row">
-      <div class="lbl">
-        {t("高相似度自动跳过 LLM（省 Token）", "相似度高時自動略過 LLM（節省 Token）")}
-        <small>{t("当多个渠道定稿文本高度一致且未发生截断时，直接采用最优渠道，跳过 LLM 请求", "多個服務的結果高度相似且內容完整時，直接採用最佳辨識結果。")}</small>
-      </div>
-      <button
-        class="sw"
-        class:on={d.skipSimilar}
-        onclick={() => {
-          d.skipSimilar = !d.skipSimilar;
-          commit();
-        }}
-        aria-label={t("高相似度自动跳过 LLM", "相似度高時自動略過 LLM")}
-      ></button>
-    </div>
-    {#if d.skipSimilar}
+    {#if !connectionOnly}
       <div class="row">
         <div class="lbl">
-          {t(`相似度阈值：${simPercent}%`, `相似度門檻 ${simPercent}%`)}
-          <small>{t("越低越容易跳过省 Token，越高越严谨（推荐 92%）", "門檻越低，就越容易略過 LLM。門檻越高，結果就要越相似。建議設為 92%。")}</small>
+          {t("高相似度自动跳过 LLM（省 Token）", "相似度高時自動略過 LLM（節省 Token）")}
+          <small>{t("当多个渠道定稿文本高度一致且未发生截断时，直接采用最优渠道，跳过 LLM 请求", "多個服務的結果高度相似且內容完整時，直接採用最佳辨識結果。")}</small>
         </div>
-        <input
-          class="rng"
-          type="range"
-          min="80"
-          max="100"
-          step="1"
-          bind:value={simPercent}
-          onchange={commit}
-        />
+        <button
+          class="sw"
+          class:on={d.skipSimilar}
+          onclick={() => {
+            d.skipSimilar = !d.skipSimilar;
+            commit();
+          }}
+          aria-label={t("高相似度自动跳过 LLM", "相似度高時自動略過 LLM")}
+        ></button>
       </div>
-      <div class="row">
-        <div class="lbl">{t("最少一致渠道数", "相似結果的最低筆數")}<small>{t("达到该路数且相似度达标时跳过（≥4 路时同时要求半数一致）", "達到指定數量及相似度門檻時會略過 LLM。有 4 個以上服務時，至少要有半數的結果相似。")}</small></div>
-        <div class="segc">
-          {#each [2, 3] as n}
-            <button
-              class:on={d.minAgreeChannels === n}
-              onclick={() => {
-                d.minAgreeChannels = n;
-                commit();
-              }}
-            >{t(`${n} 路`, `${n} 筆`)}</button>
-          {/each}
-        </div>
-      </div>
-    {/if}
-
-    <!-- 自定义 Prompt 与实时预览 -->
-    <div class="row col">
-      <div class="bar-hd">
-        <div class="lbl">
-          {t("自定义 System Prompt", "自訂系統提示詞（System Prompt）")}
-          <small>{t("留空使用内置默认提示词", "留空會使用內建的預設提示詞")}</small>
-        </div>
-        <div class="acts">
-          {#if !d.systemPrompt.trim()}
-            <button class="linkbtn" onclick={loadDefaultIntoEditor}>{t("填入默认模板", "填入預設範本")}</button>
-          {:else}
-            <button class="linkbtn" onclick={resetPrompt}>{t("恢复默认", "恢復預設")}</button>
-          {/if}
-          <button class="btn smbtn" onclick={togglePreview}>{showPreview ? t("收起预览", "收合預覽") : t("预览最终 Prompt", "預覽提示詞")}</button>
-        </div>
-      </div>
-      <textarea
-        class="ta"
-        rows="5"
-        placeholder={t("留空则自动使用内置默认融合提示词……", "留空會使用內建的預設提示詞…")}
-        bind:value={d.systemPrompt}
-        onblur={commit}
-      ></textarea>
-
-      {#if showPreview}
-        <div class="prev">
-          <div class="bar-hd">
-            <span class="mini">
-              {t("实际发送预览", "傳送內容預覽")}{#if preview}（{uiMessage(preview.source)} · {t("约", "約")} {preview.estimatedTokens} tokens）{/if}
-            </span>
-            <div class="acts">
-              <button class="linkbtn" onclick={refreshPreview}>{t("刷新", "重新整理")}</button>
-            </div>
+      {#if d.skipSimilar}
+        <div class="row">
+          <div class="lbl">
+            {t(`相似度阈值：${simPercent}%`, `相似度門檻 ${simPercent}%`)}
+            <small>{t("越低越容易跳过省 Token，越高越严谨（推荐 92%）", "門檻越低，就越容易略過 LLM。門檻越高，結果就要越相似。建議設為 92%。")}</small>
           </div>
-          {#if preview}
-            <div class="psec">
-              <div class="plbl">SYSTEM</div>
-              <pre>{preview.system}</pre>
-            </div>
-            <div class="psec">
-              <div class="plbl">USER</div>
-              <pre>{preview.user}</pre>
-            </div>
-          {/if}
+          <input
+            class="rng"
+            type="range"
+            min="80"
+            max="100"
+            step="1"
+            bind:value={simPercent}
+            onchange={commit}
+          />
+        </div>
+        <div class="row">
+          <div class="lbl">{t("最少一致渠道数", "相似結果的最低筆數")}<small>{t("达到该路数且相似度达标时跳过（≥4 路时同时要求半数一致）", "達到指定數量及相似度門檻時會略過 LLM。有 4 個以上服務時，至少要有半數的結果相似。")}</small></div>
+          <div class="segc">
+            {#each [2, 3] as n}
+              <button
+                class:on={d.minAgreeChannels === n}
+                onclick={() => {
+                  d.minAgreeChannels = n;
+                  commit();
+                }}
+              >{t(`${n} 路`, `${n} 筆`)}</button>
+            {/each}
+          </div>
         </div>
       {/if}
-    </div>
+
+      <!-- 自定义 Prompt 与实时预览 -->
+      <div class="row col">
+        <div class="bar-hd">
+          <div class="lbl">
+            {t("自定义 System Prompt", "自訂系統提示詞（System Prompt）")}
+            <small>{t("留空使用内置默认提示词", "留空會使用內建的預設提示詞")}</small>
+          </div>
+          <div class="acts">
+            {#if !d.systemPrompt.trim()}
+              <button class="linkbtn" onclick={loadDefaultIntoEditor}>{t("填入默认模板", "填入預設範本")}</button>
+            {:else}
+              <button class="linkbtn" onclick={resetPrompt}>{t("恢复默认", "恢復預設")}</button>
+            {/if}
+            <button class="btn smbtn" onclick={togglePreview}>{showPreview ? t("收起预览", "收合預覽") : t("预览最终 Prompt", "預覽提示詞")}</button>
+          </div>
+        </div>
+        <textarea
+          class="ta"
+          rows="5"
+          placeholder={t("留空则自动使用内置默认融合提示词……", "留空會使用內建的預設提示詞…")}
+          bind:value={d.systemPrompt}
+          onblur={commit}
+        ></textarea>
+
+        {#if showPreview}
+          <div class="prev">
+            <div class="bar-hd">
+              <span class="mini">
+                {t("实际发送预览", "傳送內容預覽")}{#if preview}（{uiMessage(preview.source)} · {t("约", "約")} {preview.estimatedTokens} tokens）{/if}
+              </span>
+              <div class="acts">
+                <button class="linkbtn" onclick={refreshPreview}>{t("刷新", "重新整理")}</button>
+              </div>
+            </div>
+            {#if preview}
+              <div class="psec">
+                <div class="plbl">SYSTEM</div>
+                <pre>{preview.system}</pre>
+              </div>
+              <div class="psec">
+                <div class="plbl">USER</div>
+                <pre>{preview.user}</pre>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/if}
 
     <!-- 连接测试 -->
     <div class="row">
@@ -298,7 +312,7 @@
         {:else if !ready}
           <small class="err">{t("请先填好地址、API Key 和模型", "請先填寫網址、API Key 和模型")}</small>
         {:else}
-          <small>{t("用内置多渠道分歧示例实测一次 LLM 定稿", "用內建的辨識結果範例測試 LLM 定稿")}</small>
+          <small>{connectionOnly ? t("使用内置文本样例测试文字整理", "使用內建文字範例測試智慧文字整理") : t("用内置多渠道分歧示例实测一次 LLM 定稿", "用內建的辨識結果範例測試 LLM 定稿")}</small>
         {/if}
       </div>
       <button class="btn" disabled={busy || !ready} onclick={testConn}>{busy ? t("测试中…", "測試中…") : t("测试连接", "測試連線")}</button>

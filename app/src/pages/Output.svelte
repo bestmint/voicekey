@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, save } from "../lib/store.svelte";
   import { t } from "../lib/i18n.svelte";
+  import Llm from "./Llm.svelte";
   const s = $derived(app.s!);
   const all = $derived(s.channel === "all");
   const panelModes = $derived([
@@ -73,4 +74,16 @@
     <div class="lbl">{t("无输入位置时也强制上屏", "找不到輸入位置時仍強制貼上")}<small>{t("开启后即使识别不到输入框也会直接粘贴，可能贴到错误位置，默认关闭", "開啟後，即使偵測不到輸入欄位也會直接貼上文字，可能貼到錯誤位置。預設關閉。")}</small></div>
     <button class="sw" class:on={s.forcePasteWithoutTarget} onclick={() => save({ forcePasteWithoutTarget: !s.forcePasteWithoutTarget })} aria-label={t("无输入位置时也强制上屏", "找不到輸入位置時仍強制貼上")}></button>
   </div>
+  {#if app.info?.platform === "mac"}
+    <div class="row">
+      <div class="lbl">
+        {t("智能文字整理", "智慧文字整理")}
+        <small id="text-polish-description">{t("输入前用文字模型去除赘词、理顺语句和分段。多渠道模式会整理选中的结果。识别文字会发送到下方设置的地址，整理失败时保留原文。", "輸入前用文字模型刪除贅詞、理順語句和分段。多服務辨識會整理選取的結果。辨識文字會傳送到設定的網址，整理失敗時會保留原文。")}</small>
+      </div>
+      <button type="button" class="sw" class:on={s.textPolishEnabled} role="switch" aria-checked={s.textPolishEnabled} aria-label={t("智能文字整理", "智慧文字整理")} aria-describedby="text-polish-description" onclick={() => save({ textPolishEnabled: !s.textPolishEnabled })}></button>
+    </div>
+  {/if}
 </div>
+{#if app.info?.platform === "mac" && s.textPolishEnabled}
+  <Llm connectionOnly />
+{/if}

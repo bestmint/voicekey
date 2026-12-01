@@ -41,6 +41,7 @@ pub enum Msg {
     LlmDelta { gen: u64, token: u64, text: String },
     /// LLM 融合定稿完成
     LlmDone { gen: u64, token: u64, res: Result<voicekey_core::llm::FuseResult, String> },
+    TextPolishDone { token: u64, result: Option<String> },
 }
 
 /// 候选框里 LLM 融合定稿行的状态
@@ -93,6 +94,43 @@ impl LlmJob {
     fn is_current(&self, token: u64) -> bool {
         token == self.token
     }
+}
+
+#[derive(PartialEq)]
+struct OutputFocus {
+    #[cfg(target_os = "macos")]
+    text: pf::FocusedText,
+}
+
+impl OutputFocus {
+    fn current() -> Option<Self> {
+        #[cfg(target_os = "macos")]
+        {
+            pf::focused_text().map(|text| Self { text })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
+    }
+}
+
+struct PolishRequest {
+    config: voicekey_core::llm::Config,
+    focus: Option<OutputFocus>,
+}
+
+impl PolishRequest {
+    fn prepare(settings: &Settings) -> Option<Self> {
+        (cfg!(target_os = "macos") && settings.text_polish_enabled && settings.llm.check().is_ok())
+            .then(|| Self { config: settings.llm.clone(), focus: OutputFocus::current() })
+    }
+}
+
+struct PendingPolish {
+    original: String,
+    channel: Channel,
+    focus: Option<OutputFocus>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -398,6 +436,9 @@ pub struct Ctl {
     /// 候选框顶部的「最终定稿」行（启用 LLM 融合定稿时存在）
     finalized: Option<FinalizedRow>,
     llm: LlmJob,
+    polish_request: Option<PolishRequest>,
+    polish_job: LlmJob,
+    pending_polish: Option<PendingPolish>,
     /// 当前焦点是否在顶部的「最终定稿」行上
     sel_final: bool,
     /// 用户做过选择类操作。`user_picked` 会被 `last_pick` 预选置位，不能代替它
@@ -481,6 +522,9 @@ pub fn spawn(app: AppHandle, qwen: Arc<QwenEngine>, rx: UnboundedReceiver<Msg>) 
         jev_token: 0,
         finalized: None,
         llm: LlmJob::default(),
+        polish_request: None,
+        polish_job: LlmJob::default(),
+        pending_polish: None,
         sel_final: false,
         manual: false,
         awaiting_choice: false,
@@ -553,6 +597,17 @@ fn output_text(settings: &Settings, text: String) -> String {
     text
 }
 
+fn polished_output_text(settings: &Settings, text: String) -> String {
+    if !settings.strip_punctuation {
+        return output_text(settings, text);
+    }
+    // Keep the model's paragraph breaks even if the user removes punctuation.
+    text.split('\n')
+        .map(|line| output_text(settings, line.to_owned()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// 能输入（或开启强制上屏）就粘贴；否则只写剪贴板，并用和 insert() 相同的浮层提示。结果同时记入识别历史。
 fn deliver_text(app: &AppHandle, text: &str, ch: Channel) -> bool {
     let text = {
@@ -560,12 +615,27 @@ fn deliver_text(app: &AppHandle, text: &str, ch: Channel) -> bool {
         let settings = state.settings.read().unwrap();
         output_text(&settings, text.to_owned())
     };
+    deliver_formatted(app, &text, ch, false)
+}
+
+fn deliver_formatted(app: &AppHandle, text: &str, ch: Channel, clipboard_only: bool) -> bool {
     if text.is_empty() {
         return false;
     }
-    let ok = paste_or_copy(app, &text, ch);
-    crate::history::record(app, &text, ch, ok);
+    let ok = if clipboard_only {
+        copy_with_hint(app, text, ch, "未确认输入位置，文字已复制到剪贴板");
+        false
+    } else {
+        paste_or_copy(app, text, ch)
+    };
+    crate::history::record(app, text, ch, ok);
     ok
+}
+
+fn copy_with_hint(app: &AppHandle, text: &str, ch: Channel, hint: &str) {
+    pf::copy(text);
+    ui::hud(app, "info", hint, ch);
+    ui::hud_hide(app, 2600);
 }
 
 fn paste_or_copy(app: &AppHandle, text: &str, ch: Channel) -> bool {
@@ -574,9 +644,7 @@ fn paste_or_copy(app: &AppHandle, text: &str, ch: Channel) -> bool {
     if ok {
         pf::paste(text);
     } else {
-        pf::copy(text);
-        ui::hud(app, "info", CLIPBOARD_HINT, ch);
-        ui::hud_hide(app, 2600);
+        copy_with_hint(app, text, ch, CLIPBOARD_HINT);
     }
     ok
 }
@@ -610,6 +678,17 @@ impl Ctl {
 
     fn output_text(&self, text: String) -> String {
         output_text(&self.settings.read().unwrap(), text)
+    }
+
+    fn take_polish_request(&mut self) -> Option<PolishRequest> {
+        let request = self.polish_request.take()?;
+        let settings = self.settings.read().unwrap();
+        // Skip requests to a provider changed or disabled during this recording.
+        (settings.text_polish_enabled
+            && settings.llm.base_url == request.config.base_url
+            && settings.llm.api_key == request.config.api_key
+            && settings.llm.model == request.config.model)
+            .then_some(request)
     }
 
     fn handle(&mut self, m: Msg) {
@@ -649,6 +728,7 @@ impl Ctl {
             Msg::JevDone { gen, token, res } => self.jev_done(gen, token, res),
             Msg::LlmDelta { gen, token, text } => self.llm_delta(gen, token, text),
             Msg::LlmDone { gen, token, res } => self.llm_done(gen, token, res),
+            Msg::TextPolishDone { token, result } => self.polish_done(token, result),
             Msg::PickViewReady if self.mode == Mode::Pick => {
                 ui::present_pick(&self.app);
                 self.emit_rows_now();
@@ -796,6 +876,12 @@ impl Ctl {
             audio
         };
 
+        // A new recording takes ownership of the input target. Preserve any older draft in the clipboard.
+        if let Some(pending) = self.pending_polish.take() {
+            self.polish_job.stop();
+            let original = self.output_text(pending.original);
+            deliver_formatted(&self.app, &original, pending.channel, true);
+        }
         // 成功开麦（含预开麦转正）发开始音。开始音必须在压低音量之前发
         // （cometix-dictation 同序：开麦 → 播开始音 → 压音量），否则音没播完就被压掉。
         // 新会话开始：递增提示音代数，上一会话尚在排队/等待的延迟提示音全部作废；
@@ -957,8 +1043,9 @@ impl Ctl {
         self.auto_stop = auto_stop;
         self.gen += 1;
         self.mode = Mode::Single(s.channel);
+        self.polish_request = PolishRequest::prepare(&s);
         // 没有可输入焦点，或安全输入（密码框）时不边说边打：退格和字符都会进到前台。结束时改走 deliver_text。
-        self.typer = (s.streaming && allow_text_input(pf::has_text_target(), pf::secure_input())).then(Typer::default);
+        self.typer = (self.polish_request.is_none() && s.streaming && allow_text_input(pf::has_text_target(), pf::secure_input())).then(Typer::default);
         self.segs = Segments::default();
         let seg = self.segs.start();
         ui::hud(&self.app, "listen", "", s.channel);
@@ -1019,6 +1106,7 @@ impl Ctl {
         self.auto_stop = auto_stop;
         self.gen += 1;
         self.mode = mode;
+        self.polish_request = if mode == Mode::Pick { PolishRequest::prepare(&self.settings()) } else { None };
         self.sel = 0;
         self.user_picked = false;
         self.choose_pending = false;
@@ -1138,6 +1226,7 @@ impl Ctl {
                 self.timeout_token += 1;
                 self.tasks.clear();
                 self.mode = Mode::Idle;
+                let polish = self.take_polish_request();
                 let typer = self.typer.take();
                 let error = self.segs.error.take();
                 let streamed = typer.is_some();
@@ -1170,6 +1259,8 @@ impl Ctl {
                     ui::hud(&self.app, "info", "没有识别到内容", ch);
                     ui::hud_hide(&self.app, 1000);
                     self.play_after_restore(SoundEvent::Error);
+                } else if let Some(request) = polish {
+                    self.start_polish(text, ch, request, None);
                 } else {
                     ui::hud_hide(&self.app, 0);
                     self.insert(&text, ch);
@@ -1363,6 +1454,7 @@ impl Ctl {
         // cancel 可能发生在预开麦阶段；丢弃 Primed 会经 Recorder::Drop 同步停麦。
         self.primed = None;
         self.llm.stop();
+        self.polish_request = None;
         self.sel_final = false;
         self.finalized = None;
         self.stop_recording();
@@ -1486,18 +1578,7 @@ impl Ctl {
         if !matches!(f.state, LlmState::Ready | LlmState::Skipped) || f.text.is_empty() {
             return;
         }
-        let ch = f.source_channel.unwrap_or(Channel::All);
-        let front = self.front.take();
-        let app = self.app.clone();
-        let text = f.text;
-        self.cancel();
-        tauri::async_runtime::spawn(async move {
-            if let Some(f) = front {
-                f.activate();
-            }
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            deliver_text(&app, &text, ch);
-        });
+        self.deliver_pick(f.text, f.source_channel.unwrap_or(Channel::All));
     }
 
     /// 历史条目上屏：结束本轮并关面板，原文直接粘贴，不再记入历史
@@ -1539,9 +1620,18 @@ impl Ctl {
             s.last_pick = Some(ch);
             *s.pick_counts.entry(ch).or_default() += 1;
         });
+        self.deliver_pick(text, ch);
+    }
+
+    fn deliver_pick(&mut self, text: String, ch: Channel) {
         let front = self.front.take();
-        let app = self.app.clone();
+        let polish = self.take_polish_request();
         self.cancel();
+        if let Some(request) = polish {
+            self.start_polish(text, ch, request, front);
+            return;
+        }
+        let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
             if let Some(f) = front {
                 f.activate();
@@ -1549,6 +1639,39 @@ impl Ctl {
             tokio::time::sleep(Duration::from_millis(80)).await;
             deliver_text(&app, &text, ch);
         });
+    }
+
+    fn start_polish(&mut self, text: String, ch: Channel, request: PolishRequest, front: Option<pf::FrontApp>) {
+        let PolishRequest { config, focus } = request;
+        self.pending_polish = Some(PendingPolish { original: text.clone(), channel: ch, focus });
+        ui::hud(&self.app, "polish", "", ch);
+        let tx = self.tx.clone();
+        self.polish_job.start(move |token| tauri::async_runtime::spawn(async move {
+            if let Some(front) = front {
+                front.activate();
+                tokio::time::sleep(Duration::from_millis(80)).await;
+            }
+            let result = voicekey_core::llm::polish(&config, &text).await.ok();
+            let _ = tx.send(Msg::TextPolishDone { token, result });
+        }));
+    }
+
+    fn polish_done(&mut self, token: u64, result: Option<String>) {
+        if !self.polish_job.is_current(token) {
+            return;
+        }
+        let Some(pending) = self.pending_polish.take() else { return };
+        self.polish_job.stop();
+        let settings = self.settings();
+        let polished = result.map(|text| polished_output_text(&settings, text)).filter(|text| !text.trim().is_empty());
+        let using_original = polished.is_none();
+        let text = polished.unwrap_or_else(|| output_text(&settings, pending.original));
+        let target_matches = pending.focus.is_some() && pending.focus == OutputFocus::current();
+        ui::hud_hide(&self.app, 0);
+        if deliver_formatted(&self.app, &text, pending.channel, !target_matches) && using_original {
+            ui::hud(&self.app, "info", "文字整理失败，已使用原文", pending.channel);
+            ui::hud_hide(&self.app, 2000);
+        }
     }
 
     /// 用户做了选择类操作：从此不再自动评选，进行中的 Jev / LLM 结果作废
@@ -1937,6 +2060,14 @@ mod tests {
     use super::{awaits_choice, jev_finals, seal_slow_rows, FinalizedRow, JevConfig, JevState, LlmState, PickProgress, Row, RowState, Segments, SelectionThreshold};
     use std::time::{Duration, Instant};
     use crate::settings::Channel;
+
+    #[test]
+    fn polished_output_keeps_paragraphs_when_punctuation_is_stripped() {
+        let mut settings = super::Settings::default();
+        settings.strip_punctuation = true;
+        let output = super::polished_output_text(&settings, "你好，世界。\n\n再見！".into());
+        assert_eq!(output, "你好世界\n\n再見");
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

@@ -45,6 +45,7 @@ export interface Settings {
   jev: JevConfig; llm: LlmConfig; historyEnabled: boolean; historyLimit: number; stripPunctuation: boolean;
   sentenceEndingPunctuation: SentenceEndingPunctuation;
   forcePasteWithoutTarget: boolean;
+  textPolishEnabled: boolean;
   interfaceLanguage: InterfaceLanguage; chineseOutput: ChineseOutput;
   useTaiwanTerms: boolean;
 }

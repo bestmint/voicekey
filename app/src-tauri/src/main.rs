@@ -330,6 +330,15 @@ async fn llm_test(config: voicekey_core::llm::Config) -> Result<voicekey_core::l
     voicekey_core::llm::test(&config).await.map_err(|e| format!("{e:#}"))
 }
 
+#[tauri::command]
+async fn text_polish_test(mut config: voicekey_core::llm::Config) -> Result<voicekey_core::llm::Tested, String> {
+    const SAMPLE: &str = "嗯，明天下午三點開會。那個，先確認預算，然後，然後再討論上線日期。";
+    config.sanitize();
+    let started = std::time::Instant::now();
+    let text = voicekey_core::llm::polish(&config, SAMPLE).await.map_err(|e| format!("{e:#}"))?;
+    Ok(voicekey_core::llm::Tested { text, ms: started.elapsed().as_millis() as u64, model: config.model, usage: None })
+}
+
 /// 设置页保存 LLM 地址前校验：远程必须 https，http 只允许本机回环
 #[tauri::command]
 fn llm_check_url(base_url: String) -> Result<String, String> {
@@ -357,7 +366,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_state, set_settings, perm_status, perm_action, microphones, record_shortcut,
             pick_ready, pick_expand, pick_choose, pick_choose_final, pick_key, pick_resize, compare_toggle, meter, open_url, model_download,
-            update_check, update_install, jev_test, llm_test, llm_check_url, llm_preview_prompt,
+            update_check, update_install, jev_test, llm_test, text_polish_test, llm_check_url, llm_preview_prompt,
             preview_sound, list_sounds,
             account_save, account_login, account_logout, get_recognition_history, clear_recognition_history
         ])
