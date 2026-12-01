@@ -25,6 +25,10 @@ pub type OnDelta = Box<dyn Fn(&str) + Send + Sync>;
 const MIN_MAX_TOKENS: usize = 64;
 const MAX_MAX_TOKENS: usize = 2048;
 
+fn is_loopback_host(host: Option<&str>) -> bool {
+    matches!(host, Some("localhost" | "127.0.0.1" | "[::1]"))
+}
+
 pub const DEFAULT_SYSTEM_PROMPT: &str = "\
 你是一个语音识别（ASR）多路结果融合专家。下面是一段同一份口语录音经多个语音识别引擎并行转写的结果。
 请综合对比所有渠道的识别结果，还原出最准确、完整、自然、标点合理的最终文本。
@@ -143,7 +147,7 @@ impl Config {
         let mut u = reqwest::Url::parse(&full).map_err(|e| anyhow!("LLM API 地址格式无效：{e}"))?;
         match u.scheme() {
             "https" => {}
-            "http" if matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) => {}
+            "http" if is_loopback_host(u.host_str()) => {}
             "http" => bail!("远程 LLM 地址必须使用 https://，http:// 只允许 localhost、127.0.0.1、::1"),
             s => bail!("不支持的 LLM 地址协议：{s}"),
         }
@@ -447,7 +451,7 @@ pub async fn fuse(
     }
     let (system_prompt, user_prompt) = build_prompt(cfg, candidates);
     let longest = candidates.iter().map(|c| c.text.trim().chars().count()).max().unwrap_or(0);
-    let response = complete(cfg, &system_prompt, &user_prompt, longest, on_delta).await?;
+    let response = complete(cfg, &system_prompt, &user_prompt, longest, on_delta, CompletionPurpose::Fusion).await?;
     let text = check_output(&response.text, longest, "LLM 输出明显长于各渠道结果，已忽略")?;
     Ok(FuseResult {
         text,
@@ -466,7 +470,7 @@ pub async fn polish(cfg: &Config, transcript: &str) -> Result<String> {
         bail!("沒有可整理的辨識文字");
     }
     let len = transcript.chars().count();
-    let response = complete(cfg, POLISH_SYSTEM_PROMPT, transcript, len, None).await?;
+    let response = complete(cfg, POLISH_SYSTEM_PROMPT, transcript, len, None, CompletionPurpose::Polish).await?;
     if response.incomplete {
         bail!("LLM 傳回的整理結果不完整");
     }
@@ -484,19 +488,26 @@ struct Completion {
     incomplete: bool,
 }
 
+enum CompletionPurpose {
+    Fusion,
+    Polish,
+}
+
 async fn complete(
     cfg: &Config,
     system_prompt: &str,
     user_prompt: &str,
     longest: usize,
     on_delta: Option<OnDelta>,
+    purpose: CompletionPurpose,
 ) -> Result<Completion> {
-    let url = cfg.check()?;
+    let url = reqwest::Url::parse(&cfg.check()?)?;
+    let model = cfg.model.trim();
     let use_stream = cfg.stream && on_delta.is_some();
     let timeout = Duration::from_millis(cfg.timeout_ms.clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS));
 
     let mut body = json!({
-        "model": cfg.model.trim(),
+        "model": model,
         "temperature": 0.1,
         "max_tokens": (longest * 2 + MIN_MAX_TOKENS).min(MAX_MAX_TOKENS),
         "stream": use_stream,
@@ -508,17 +519,24 @@ async fn complete(
     if use_stream {
         body["stream_options"] = json!({ "include_usage": true });
     }
+    // Ollama's Qwen3.5 thinking can exhaust the short dictation output budget.
+    if matches!(purpose, CompletionPurpose::Polish)
+        && is_loopback_host(url.host_str())
+        && model.split(':').next() == Some("qwen3.5")
+    {
+        body["reasoning_effort"] = json!("none");
+    }
 
     let builder = reqwest::Client::builder().timeout(timeout);
     // Plain HTTP is permitted only on loopback. Keep local requests on the configured endpoint.
-    let builder = if url.starts_with("http://") {
+    let builder = if url.scheme() == "http" {
         builder.no_proxy().redirect(reqwest::redirect::Policy::none())
     } else {
         builder
     };
     let req = builder
         .build()?
-        .post(&url)
+        .post(url)
         .header("Content-Type", "application/json")
         .header("Authorization", format!("Bearer {}", cfg.api_key.trim()));
 
@@ -858,10 +876,30 @@ mod tests {
 
         let body: Value = serde_json::from_str(&req.await.unwrap()).unwrap();
         assert_eq!(body["stream"], false);
+        assert!(body.get("reasoning_effort").is_none());
         assert_eq!(body["messages"], json!([
             { "role": "system", "content": POLISH_SYSTEM_PROMPT },
             { "role": "user", "content": original },
         ]));
+    }
+
+    #[tokio::test]
+    async fn local_qwen35_disables_thinking_only_for_polish() {
+        let text = "今天下午三點開會。";
+        let reply = json!({ "choices": [{ "finish_reason": "stop", "message": { "content": text } }] });
+
+        let (port, request) = serve(vec![json_response(&reply)]).await;
+        let mut cfg = ready(port);
+        cfg.model = "qwen3.5:2b-q4_K_M".into();
+        assert_eq!(polish(&cfg, text).await.unwrap(), text);
+        let body: Value = serde_json::from_str(&request.await.unwrap()).unwrap();
+        assert_eq!(body["reasoning_effort"], "none");
+
+        let (port, request) = serve(vec![json_response(&reply)]).await;
+        cfg.base_url = ready(port).base_url;
+        fuse(&cfg, &sample_candidates(), None).await.unwrap();
+        let body: Value = serde_json::from_str(&request.await.unwrap()).unwrap();
+        assert!(body.get("reasoning_effort").is_none());
     }
 
     #[tokio::test]
