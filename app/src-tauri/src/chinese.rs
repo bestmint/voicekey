@@ -155,8 +155,8 @@ pub fn convert(script: ChineseOutput, use_taiwan_terms: bool, text: String) -> S
     }
 }
 
-/// Insert spaces only at direct boundaries between Han and Latin letters or digits.
-pub fn space_alphanumerics(text: String) -> String {
+/// Add missing spaces or remove existing spaces between Han and Latin letters or digits.
+pub fn format_alphanumeric_spacing(text: String, insert_spaces: bool) -> String {
     #[derive(Clone, Copy)]
     enum Kind {
         Han,
@@ -166,9 +166,16 @@ pub fn space_alphanumerics(text: String) -> String {
     use Kind::{Alphanumeric, Han, Other};
 
     let mut previous = Other;
+    let mut previous_end = 0;
     let mut copied = 0;
     let mut result = String::new();
     for (index, c) in text.char_indices() {
+        // Treat Unicode space separators as a gap, while preserving tabs and line breaks.
+        if !insert_spaces
+            && matches!(c, ' ' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}')
+        {
+            continue;
+        }
         let current = match c {
             'a'..='z' | 'A'..='Z' | '0'..='9' | 'ａ'..='ｚ' | 'Ａ'..='Ｚ' | '０'..='９' => Alphanumeric,
             '〇' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'
@@ -176,12 +183,17 @@ pub fn space_alphanumerics(text: String) -> String {
             | '\u{30000}'..='\u{323af}' => Han,
             _ => Other,
         };
-        if matches!((previous, current), (Han, Alphanumeric) | (Alphanumeric, Han)) {
-            result.push_str(&text[copied..index]);
-            result.push(' ');
+        if matches!((previous, current), (Han, Alphanumeric) | (Alphanumeric, Han))
+            && (insert_spaces || previous_end < index)
+        {
+            result.push_str(&text[copied..previous_end]);
+            if insert_spaces {
+                result.push(' ');
+            }
             copied = index;
         }
         previous = current;
+        previous_end = index + c.len_utf8();
     }
 
     if copied == 0 {
@@ -204,9 +216,24 @@ mod tests {
             ("時間12:30到，網址https://example.com/v2", "時間 12:30 到，網址 https://example.com/v2"),
             ("中文，AI！漢字\n123", "中文，AI！漢字\n123"),
         ] {
-            let formatted = space_alphanumerics(input.into());
+            let formatted = format_alphanumeric_spacing(input.into(), true);
             assert_eq!(formatted, expected);
-            assert_eq!(space_alphanumerics(formatted), expected);
+            assert_eq!(format_alphanumeric_spacing(formatted, true), expected);
+        }
+    }
+
+    #[test]
+    fn removes_spaces_only_at_han_and_alphanumeric_boundaries() {
+        for (input, expected) in [
+            ("中文  VoiceKey 2.0 測試 2026 年。", "中文VoiceKey 2.0測試2026年。"),
+            ("測試\u{3000}ＡＩ\u{00a0}工具 ２０２６\u{202f}年，𠮷 A", "測試ＡＩ工具２０２６年，𠮷A"),
+            ("  中文  中文\tAI \n  漢字\r\n123  時間 12:30 到  ", "  中文  中文\tAI \n  漢字\r\n123時間12:30到  "),
+            ("中文， AI ! 網址 https://example.com/v2", "中文， AI ! 網址https://example.com/v2"),
+            ("", ""),
+        ] {
+            let formatted = format_alphanumeric_spacing(input.into(), false);
+            assert_eq!(formatted, expected);
+            assert_eq!(format_alphanumeric_spacing(formatted, false), expected);
         }
     }
 

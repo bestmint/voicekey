@@ -608,11 +608,7 @@ fn output_text(settings: &Settings, text: String) -> String {
 
 #[cfg(target_os = "macos")]
 fn space_output(settings: &Settings, text: String) -> String {
-    if settings.space_between_chinese_and_alphanumerics {
-        crate::chinese::space_alphanumerics(text)
-    } else {
-        text
-    }
+    crate::chinese::format_alphanumeric_spacing(text, settings.space_between_chinese_and_alphanumerics)
 }
 
 #[cfg(target_os = "macos")]
@@ -2106,6 +2102,8 @@ mod tests {
         let mut settings = super::Settings::default();
         let input = "支援VoiceKey2.0，2026年。";
         assert_eq!(super::output_text(&settings, input.into()), input);
+        assert_eq!(super::output_text(&settings, "支援 VoiceKey2.0，2026 年。".into()), input);
+        assert_eq!(super::preview_output(&settings, "支援 VoiceKey2.0，2026 年。".into()), input);
         settings.space_between_chinese_and_alphanumerics = true;
         settings.sentence_ending_punctuation = super::SentenceEndingPunctuation::Auto;
         assert_eq!(super::output_text(&settings, input.into()), "支援 VoiceKey2.0，2026 年");
@@ -2114,6 +2112,11 @@ mod tests {
         assert_eq!(
             super::polished_output_text(&settings, "這是AI。\n\n錄了3.5分鐘！".into()),
             "這是 AI\n\n錄了 3.5 分鐘",
+        );
+        settings.space_between_chinese_and_alphanumerics = false;
+        assert_eq!(
+            super::polished_output_text(&settings, "這是 Open AI。\n\n錄了 3.5 分鐘！".into()),
+            "這是Open AI\n\n錄了3.5分鐘",
         );
     }
 

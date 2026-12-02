@@ -55,7 +55,7 @@
     <div class="row">
       <div class="lbl">
         {t("数字英文前后加空格", "數字英文前後加空格")}
-        <small id="chinese-alphanumeric-spacing-description">{t("在中文和数字、英文间增加空格", "在中文和數字、英文間增加空格")}</small>
+        <small id="chinese-alphanumeric-spacing-description">{t("开启时在中文与英文或数字之间添加空格，关闭时移除这些空格。", "開啟時在中文與英文或數字之間加上空格，關閉時移除這些空格。")}</small>
       </div>
       <button type="button" class="sw" class:on={s.spaceBetweenChineseAndAlphanumerics} role="switch" aria-checked={s.spaceBetweenChineseAndAlphanumerics} aria-label={t("数字英文前后加空格", "數字英文前後加空格")} aria-describedby="chinese-alphanumeric-spacing-description" onclick={() => save({ spaceBetweenChineseAndAlphanumerics: !s.spaceBetweenChineseAndAlphanumerics })}></button>
     </div>
