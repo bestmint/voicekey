@@ -405,13 +405,14 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, s: &Settings, paused: bool) -> taur
 
 #[cfg(target_os = "macos")]
 pub(crate) mod quick_tray {
-    use crate::settings::{ChineseOutput, Settings};
+    use crate::settings::{ChineseOutput, SentenceEndingPunctuation, Settings};
     use tauri::menu::{CheckMenuItem, IsMenuItem, PredefinedMenuItem};
     use tauri::{AppHandle, Runtime};
 
     #[derive(Clone, Copy)]
     pub(crate) enum Setting {
         Chinese(ChineseOutput, Option<bool>),
+        SentenceEnding(SentenceEndingPunctuation),
     }
 
     type Choice = (&'static str, Setting, &'static str, &'static str);
@@ -437,6 +438,26 @@ pub(crate) mod quick_tray {
                 "繁體中文輸出（台灣用語）",
             ),
         ],
+        &[
+            (
+                "sentence-ending:keep",
+                Setting::SentenceEnding(SentenceEndingPunctuation::Keep),
+                "句末有标点",
+                "句末有標點",
+            ),
+            (
+                "sentence-ending:remove",
+                Setting::SentenceEnding(SentenceEndingPunctuation::Remove),
+                "句末不加标点",
+                "句末不加標點",
+            ),
+            (
+                "sentence-ending:auto",
+                Setting::SentenceEnding(SentenceEndingPunctuation::Auto),
+                "自动句末标点",
+                "自動句末標點",
+            ),
+        ],
     ];
 
     impl Setting {
@@ -453,6 +474,7 @@ pub(crate) mod quick_tray {
                     settings.chinese_output == output
                         && use_taiwan_terms.is_none_or(|enabled| settings.use_taiwan_terms == enabled)
                 }
+                Self::SentenceEnding(mode) => settings.sentence_ending_punctuation == mode,
             }
         }
 
@@ -464,6 +486,7 @@ pub(crate) mod quick_tray {
                         settings.use_taiwan_terms = enabled;
                     }
                 }
+                Self::SentenceEnding(mode) => settings.sentence_ending_punctuation = mode,
             }
         }
     }

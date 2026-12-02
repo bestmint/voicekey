@@ -11,7 +11,7 @@
   const sentenceEndingModes = $derived([
     ["keep", t("句末有标点", "句末有標點"), t("保留识别结果原有的句末标点。", "保留辨識結果原有的句末標點。")],
     ["remove", t("句末不加标点", "句末不加標點"), t("移除识别结果末尾的标点，保留中间的标点。", "移除辨識結果結尾的標點，保留中間的標點。")],
-    ["auto", t("自动加标点", "自動加標點"), t("省略识别结果末尾的逗号和句号，保留问号、感叹号等其他标点。", "省略辨識結果末尾的逗號和句號，保留問號、驚嘆號等其他標點。")],
+    ["auto", t("自动句末标点", "自動句末標點"), t("省略识别结果末尾的逗号和句号，保留问号、感叹号等其他标点。", "省略辨識結果末尾的逗號和句號，保留問號、驚嘆號等其他標點。")],
   ] as const);
   const sentenceEndingDescription = $derived(sentenceEndingModes.find(([mode]) => mode === s.sentenceEndingPunctuation)?.[2]);
 </script>
