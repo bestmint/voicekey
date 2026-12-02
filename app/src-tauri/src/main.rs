@@ -108,6 +108,11 @@ pub fn tray_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
             ui::refresh_tray(app, &s, p);
         }
         _ => {
+            #[cfg(target_os = "macos")]
+            if let Some(setting) = ui::quick_tray::Setting::from_menu_id(id) {
+                update_settings(app, |s| setting.apply(s));
+                return;
+            }
             if let Some(ch) = id.strip_prefix("ch:").and_then(|c| serde_json::from_value::<Channel>(json!(c)).ok()) {
                 update_settings(app, |s| s.channel = ch);
             }

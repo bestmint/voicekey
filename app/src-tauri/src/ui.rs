@@ -386,6 +386,8 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, s: &Settings, paused: bool) -> taur
         let id = format!("ch:{}", serde_json::to_value(c)?.as_str().unwrap_or(""));
         items.push(Box::new(CheckMenuItem::with_id(app, id, channel_title(c, lang), true, s.channel == c, None::<&str>)?));
     }
+    #[cfg(target_os = "macos")]
+    quick_tray::append(app, s, &mut items)?;
     items.push(Box::new(PredefinedMenuItem::separator(app)?));
     items.push(Box::new(CheckMenuItem::with_id(app, "pause", lang.text("暂停监听", "暫停監聽"), true, paused, None::<&str>)?));
     if let Some(v) = crate::update::available() {
@@ -399,6 +401,116 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, s: &Settings, paused: bool) -> taur
     items.push(Box::new(MenuItem::with_id(app, "quit", lang.text("退出 VoiceKey", "結束 VoiceKey"), true, Some("CmdOrCtrl+Q"))?));
     let refs: Vec<&dyn IsMenuItem<R>> = items.iter().map(|b| b.as_ref()).collect();
     Menu::with_items(app, &refs)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) mod quick_tray {
+    use crate::settings::{ChineseOutput, Settings};
+    use tauri::menu::{CheckMenuItem, IsMenuItem, PredefinedMenuItem};
+    use tauri::{AppHandle, Runtime};
+
+    #[derive(Clone, Copy)]
+    pub(crate) enum Setting {
+        Chinese(ChineseOutput, Option<bool>),
+    }
+
+    type Choice = (&'static str, Setting, &'static str, &'static str);
+
+    const GROUPS: &[&[Choice]] = &[
+        &[
+            (
+                "output:simplified",
+                Setting::Chinese(ChineseOutput::Simplified, None),
+                "简体中文输出",
+                "簡體中文輸出",
+            ),
+            (
+                "output:traditional",
+                Setting::Chinese(ChineseOutput::Traditional, Some(false)),
+                "繁体中文输出",
+                "繁體中文輸出",
+            ),
+            (
+                "output:taiwan-terms",
+                Setting::Chinese(ChineseOutput::Traditional, Some(true)),
+                "繁体中文输出（台湾用语）",
+                "繁體中文輸出（台灣用語）",
+            ),
+        ],
+    ];
+
+    impl Setting {
+        pub(crate) fn from_menu_id(id: &str) -> Option<Self> {
+            GROUPS
+                .iter()
+                .flat_map(|group| group.iter())
+                .find_map(|&(menu_id, setting, _, _)| (menu_id == id).then_some(setting))
+        }
+
+        fn checked(self, settings: &Settings) -> bool {
+            match self {
+                Self::Chinese(output, use_taiwan_terms) => {
+                    settings.chinese_output == output
+                        && use_taiwan_terms.is_none_or(|enabled| settings.use_taiwan_terms == enabled)
+                }
+            }
+        }
+
+        pub(crate) fn apply(self, settings: &mut Settings) {
+            match self {
+                Self::Chinese(output, use_taiwan_terms) => {
+                    settings.chinese_output = output;
+                    if let Some(enabled) = use_taiwan_terms {
+                        settings.use_taiwan_terms = enabled;
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn append<R: Runtime>(
+        app: &AppHandle<R>,
+        settings: &Settings,
+        items: &mut Vec<Box<dyn IsMenuItem<R>>>,
+    ) -> tauri::Result<()> {
+        for group in GROUPS {
+            items.push(Box::new(PredefinedMenuItem::separator(app)?));
+            for &(id, setting, simplified, traditional) in *group {
+                items.push(Box::new(CheckMenuItem::with_id(
+                    app,
+                    id,
+                    settings.interface_language.text(simplified, traditional),
+                    true,
+                    setting.checked(settings),
+                    None::<&str>,
+                )?));
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn simplified_output_preserves_the_taiwan_terms_preference() {
+            let simplified = Setting::from_menu_id("output:simplified").unwrap();
+            let traditional = Setting::from_menu_id("output:traditional").unwrap();
+            let taiwan_terms = Setting::from_menu_id("output:taiwan-terms").unwrap();
+            let mut settings = Settings::default();
+
+            for (setting, enabled) in [(traditional, false), (taiwan_terms, true)] {
+                setting.apply(&mut settings);
+                assert!(setting.checked(&settings));
+                simplified.apply(&mut settings);
+                assert_eq!(settings.use_taiwan_terms, enabled);
+                assert!(simplified.checked(&settings));
+                assert!(!traditional.checked(&settings));
+                assert!(!taiwan_terms.checked(&settings));
+            }
+        }
+    }
 }
 
 fn tray_icon<R: Runtime>(app: &AppHandle<R>) -> Option<Image<'static>> {
