@@ -413,6 +413,7 @@ pub(crate) mod quick_tray {
     pub(crate) enum Setting {
         Chinese(ChineseOutput, Option<bool>),
         SentenceEnding(SentenceEndingPunctuation),
+        ToggleTextPolish,
     }
 
     type Choice = (&'static str, Setting, &'static str, &'static str);
@@ -458,6 +459,12 @@ pub(crate) mod quick_tray {
                 "自動句末標點",
             ),
         ],
+        &[(
+            "text-polish:toggle",
+            Setting::ToggleTextPolish,
+            "智能文字整理",
+            "智慧文字整理",
+        )],
     ];
 
     impl Setting {
@@ -475,6 +482,7 @@ pub(crate) mod quick_tray {
                         && use_taiwan_terms.is_none_or(|enabled| settings.use_taiwan_terms == enabled)
                 }
                 Self::SentenceEnding(mode) => settings.sentence_ending_punctuation == mode,
+                Self::ToggleTextPolish => settings.text_polish_enabled,
             }
         }
 
@@ -487,6 +495,7 @@ pub(crate) mod quick_tray {
                     }
                 }
                 Self::SentenceEnding(mode) => settings.sentence_ending_punctuation = mode,
+                Self::ToggleTextPolish => settings.text_polish_enabled = !settings.text_polish_enabled,
             }
         }
     }
